@@ -2,11 +2,13 @@
  * One list of documents without AI in Documenti → Documenti senza AI: a compact row (name, trigger words, what it
  * shows, an on/off switch) that opens into its editor. Everything is part of the shared settings object
  * (`settings.noAiDocumentLists`), so the panel's "Salva" bar applies. The editor asks for the name (also the card's
- * heading in the chat), the words, and what the list shows, by a rule (categories, a word in the name, the order, how
- * many) or by hand (a picker over the indexed documents); the intro line and the "nothing found" message sit in a
- * closed "Altre opzioni". A preview says what it would show right now, with the documents as they are today. One line
- * links the list to a welcome-screen tile (`settings.shortcuts`): a select of the existing tiles, "Nessuno" or a new
- * tile, with a link to the tile in Scorciatoie; deleting the list offers to take its tile away too.
+ * heading in the chat), the words, and what the list shows: from a connected Google Drive folder (or one of its
+ * subfolders, with or without the folders below it; the list then follows the folder as the server syncs it), by hand
+ * (a picker over the indexed documents) or by category (`selection: 'rule'`: categories, a word in the name); the
+ * Drive folder and the category rule have the order and how many. The intro line and the "nothing found" message sit in a closed "Altre opzioni". A preview says what it
+ * would show right now, with the documents as they are today. One line links the list to a welcome-screen tile
+ * (`settings.shortcuts`): a select of the existing tiles, "Nessuno" or a new tile, with a link to the tile in
+ * Scorciatoie; deleting the list offers to take its tile away too.
  */
 'use client';
 
@@ -27,6 +29,12 @@ import {
   defaultEmptyMessage,
   documentListSummary
 } from '@/features/chat/documentLists/documentListSettings';
+import {
+  drivePathLabel,
+  driveFolderOfDocuments,
+  driveSubfolders,
+  hasSubfoldersBelow
+} from '@/features/chat/documentLists/driveFolders';
 import { isDocumentListOn, isDocumentListRunnable } from '@/features/chat/documentLists/matchDocumentList';
 import { liveRuleCategories, selectDocuments } from '@/features/chat/documentLists/selectDocuments';
 import { formatDocumentDay, documentDay } from '@/features/documents/documentDate';
@@ -45,8 +53,9 @@ import DocumentPicker from './DocumentPicker';
 const quoted = words => words.map(word => `«${word}»`).join(', ');
 
 const SELECTION_OPTIONS = [
+  { id: LIST_SELECTION.drive, name: 'Cartella Drive' },
   { id: LIST_SELECTION.fixed, name: 'Scelti a mano' },
-  { id: LIST_SELECTION.rule, name: 'Per regola' }
+  { id: LIST_SELECTION.rule, name: 'Per categoria' }
 ];
 const SORT_OPTIONS = [
   { id: LIST_SORT.recent, name: 'Più recenti' },
@@ -210,8 +219,168 @@ function ShortcutLine({ list, shortcuts, targets, on, onChange, onOpen }) {
   );
 }
 
-/** What the list would show now: how many, and the first few with their date. */
-function Preview({ list, entries, categories }) {
+/** The order and the number of documents, for the lists that sort and cut (by category, a Drive folder). */
+function SortAndLimit({ list, set }) {
+  return (
+    <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 @md:grid-cols-2">
+      <div>
+        <div className="mb-1.5 text-fs-12 font-semibold text-ink">Ordine</div>
+        <SegmentedControl
+          ariaLabel="Ordine dei documenti"
+          options={SORT_OPTIONS}
+          value={list.sort}
+          onChange={value => set('sort', value)}
+        />
+      </div>
+      <div>
+        <Slider
+          label="Quanti documenti"
+          reading={list.limit === 1 ? '1 documento' : `${list.limit} documenti`}
+          min={1}
+          max={MAX_LISTING_FILES}
+          step={1}
+          value={list.limit}
+          rangeLabels={['1', `${MAX_LISTING_FILES}`]}
+          onChange={value => set('limit', value)}
+        />
+        {list.limit > COMPACT_LISTING_ABOVE && (
+          <p className={HELP_TEXT_CLASS}>
+            Oltre {COMPACT_LISTING_ABOVE} file: elenco che scorre, non anteprime.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The Drive folder of a list: which connected folder, which of its subfolders (the ones that appear in its documents'
+ * paths) and whether the folders below count, then the order and the number. `folders` are the connected folders
+ * (`[{ id, name }]`, null while they load or when they could not be read: `failed`). The folder the list holds may be
+ * one that is not connected any more, and a subfolder may have no document left: both are shown, marked, so the admin
+ * sees why the list is empty. `onChange(fields)` merges the fields into the list.
+ */
+function DriveFolderPicker({ list, entries, folders, failed, onChange, onOpenDrive }) {
+  const subfolders = useMemo(
+    () => driveSubfolders(entries, list.driveSourceId),
+    [entries, list.driveSourceId]
+  );
+  const known = folders !== null;
+  const current = list.driveSourceId;
+  const sourceMissing = known && Boolean(current) && !folders.some(folder => folder.id === current);
+  const pathMissing = Boolean(list.drivePath) && !subfolders.includes(list.drivePath);
+
+  if (known && folders.length === 0 && !current) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-surface px-3 py-2.5 text-fs-12 text-slate-soft">
+        <span>Nessuna cartella Drive collegata: collegane una in Documenti → Drive.</span>
+        {onOpenDrive && (
+          <button
+            type="button"
+            onClick={onOpenDrive}
+            className="flex items-center gap-1 font-semibold text-brand-600 transition hover:underline"
+          >
+            Apri Drive <ArrowUpRight size={13} />
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  const choose = id => {
+    const folder = (folders ?? []).find(item => item.id === id);
+    // another folder has other subfolders: the path is not kept
+    onChange({ driveSourceId: id, driveSourceName: folder?.name ?? '', drivePath: '' });
+  };
+  const storedName = list.driveSourceName || current;
+  const showSubfolders = Boolean(current) && (subfolders.length > 0 || pathMissing);
+
+  return (
+    <>
+      <div className="grid grid-cols-1 gap-3 @md:grid-cols-2">
+        <Field label="Cartella">
+          <select
+            value={current}
+            disabled={!known && !current}
+            onChange={e => choose(e.target.value)}
+            className={INPUT_CLASS}
+          >
+            {!current && (
+              <option value="">
+                {known ? 'Scegli una cartella…' : failed ? 'Cartelle non disponibili' : 'Carico le cartelle…'}
+              </option>
+            )}
+            {(folders ?? []).map(folder => (
+              <option key={folder.id} value={folder.id}>
+                {folder.name}
+              </option>
+            ))}
+            {current && (sourceMissing || !known) && (
+              <option value={current}>
+                {storedName}
+                {sourceMissing ? ' (non più collegata)' : ''}
+              </option>
+            )}
+          </select>
+        </Field>
+        {showSubfolders && (
+          <Field label="Sottocartella">
+            <select
+              value={list.drivePath}
+              onChange={e => onChange({ drivePath: e.target.value })}
+              className={INPUT_CLASS}
+            >
+              <option value="">Tutta la cartella</option>
+              {subfolders.map(path => (
+                <option key={path} value={path}>
+                  {drivePathLabel(path)}
+                </option>
+              ))}
+              {pathMissing && (
+                <option value={list.drivePath}>{drivePathLabel(list.drivePath)} (non più presente)</option>
+              )}
+            </select>
+          </Field>
+        )}
+      </div>
+      {showSubfolders && hasSubfoldersBelow(subfolders, list.drivePath) && (
+        <label className="flex w-fit cursor-pointer items-center gap-2 text-fs-12 text-ink">
+          <input
+            type="checkbox"
+            checked={list.includeSubfolders}
+            onChange={e => onChange({ includeSubfolders: e.target.checked })}
+            className="h-4 w-4 shrink-0 accent-brand-500"
+          />
+          Anche le sottocartelle
+        </label>
+      )}
+      {sourceMissing && (
+        <p className={ERROR_CLASS}>
+          Questa cartella non è più collegata a Drive: l’elenco non mostra niente. Sceglierne un’altra, o
+          ricollegarla in Documenti → Drive.
+        </p>
+      )}
+      {!sourceMissing && pathMissing && (
+        <p className={ERROR_CLASS}>
+          Non ci sono documenti indicizzati in «{drivePathLabel(list.drivePath)}»: l’elenco non mostra niente.
+          Scegli un’altra sottocartella, o «Tutta la cartella».
+        </p>
+      )}
+      {failed && (
+        <p className={HELP_TEXT_CLASS}>
+          Non riesco a leggere le cartelle collegate a Drive in questo momento: riapri la pagina tra poco.
+        </p>
+      )}
+      <SortAndLimit list={list} set={(key, value) => onChange({ [key]: value })} />
+      <p className={HELP_TEXT_CLASS}>
+        I file compaiono nell’elenco da soli, man mano che Drive li porta e vengono indicizzati.
+      </p>
+    </>
+  );
+}
+
+/** What the list would show now: how many, and the first few with their date. `emptyHint` says why when it is nothing. */
+function Preview({ list, entries, categories, emptyHint }) {
   const shown = useMemo(() => selectDocuments(entries, list, { categories }), [entries, list, categories]);
   const visible = shown.slice(0, 5);
   return (
@@ -227,11 +396,7 @@ function Preview({ list, entries, categories }) {
         </span>
       </div>
       {shown.length === 0 ? (
-        <p className="text-fs-11 leading-snug text-slate-soft">
-          {list.selection === LIST_SELECTION.fixed && list.documentIds.length === 0
-            ? 'Scegli almeno un documento qui sopra: senza, l’elenco non si può attivare.'
-            : 'In chat comparirebbe il «Messaggio se non c’è niente» (in Altre opzioni).'}
-        </p>
+        <p className="text-fs-11 leading-snug text-slate-soft">{emptyHint}</p>
       ) : (
         <ul className="flex flex-col">
           {visible.map(entry => (
@@ -287,7 +452,9 @@ function MoreOptions({ list, set }) {
  * documents as catalog entries (`catalogEntryOf`), `categories` the admins' list. `shortcuts` are the welcome-screen
  * tiles (`settings.shortcuts`) and `targets` the commands and lists as one list (`noAiTargets`): the editor links the
  * list to one of the tiles, or to a new one, through `onShortcutsChange(shortcuts)`; `onOpenTile(index)` opens a tile
- * in Scorciatoie, and `onDelete(withTiles)` says whether the tiles that show the list go with it.
+ * in Scorciatoie, and `onDelete(withTiles)` says whether the tiles that show the list go with it. `driveFolders` are the
+ * connected Drive folders (`[{ id, name }]`, null while unknown, `driveFailed` when they could not be read) and
+ * `onOpenDrive()` goes to the Drive view to connect one.
  */
 export default function NoAiDocumentListRow({
   list,
@@ -302,6 +469,9 @@ export default function NoAiDocumentListRow({
   targets = [],
   onShortcutsChange,
   onOpenTile,
+  driveFolders = null,
+  driveFailed = false,
+  onOpenDrive,
   onDelete
 }) {
   const [turnOnError, setTurnOnError] = useState(false);
@@ -314,7 +484,15 @@ export default function NoAiDocumentListRow({
   const clashes = collisions.filter(entry => entry.commandIds.includes(list.id));
   const nameOf = id => others.find(other => other.id === id)?.name || id;
   const triggers = list.triggers.filter(word => word.trim());
-  const rule = list.selection === LIST_SELECTION.rule;
+  const driveList = list.selection === LIST_SELECTION.drive;
+  // what the admin is still to pick, for the messages: a list without it is not switched on
+  const needs = driveList ? 'scegli una cartella Drive' : 'scegli almeno un documento';
+  const driveOf = Array.isArray(driveFolders) ? driveFolders : null;
+  const driveMissing =
+    driveList &&
+    Boolean(list.driveSourceId) &&
+    driveOf !== null &&
+    !driveOf.some(folder => folder.id === list.driveSourceId);
 
   // names the rule asks for that are no longer in the admins' list: they match nothing
   const live = liveRuleCategories(list, categories).map(foldText);
@@ -338,6 +516,37 @@ export default function NoAiDocumentListRow({
     setTriggersText(null);
     set('triggers', result.triggers);
   };
+
+  // switching a hand-made list to a Drive folder: when its documents all come from one folder, that folder is chosen
+  const chooseSelection = value => {
+    if (value === LIST_SELECTION.drive && !list.driveSourceId) {
+      const own = driveFolderOfDocuments(entries, list.documentIds);
+      const source = own && driveOf?.find(folder => folder.id === own.driveSourceId);
+      if (source) {
+        onChange({
+          ...list,
+          selection: value,
+          driveSourceId: source.id,
+          driveSourceName: source.name,
+          drivePath: own.drivePath
+        });
+        return;
+      }
+    }
+    set('selection', value);
+  };
+  const changeFields = fields => onChange({ ...list, ...fields });
+
+  const emptyHint = (() => {
+    if (list.selection === LIST_SELECTION.fixed && list.documentIds.length === 0) {
+      return 'Scegli almeno un documento qui sopra: senza, l’elenco non si può attivare.';
+    }
+    if (driveList && !list.driveSourceId) {
+      return 'Scegli una cartella Drive qui sopra: senza, l’elenco non si può attivare.';
+    }
+    if (driveMissing) return 'La cartella non è più collegata a Drive: non c’è niente da mostrare.';
+    return 'In chat comparirebbe il «Messaggio se non c’è niente» (in Altre opzioni).';
+  })();
 
   const toggleCategory = name =>
     set(
@@ -371,7 +580,9 @@ export default function NoAiDocumentListRow({
             <span className="block truncate text-fs-11 text-slate-soft">
               {triggers.length ? quoted(triggers) : 'Nessuna parola: parte solo da una scorciatoia'}
             </span>
-            <span className="block truncate text-fs-11 text-slate-soft">{documentListSummary(list)}</span>
+            <span className="block truncate text-fs-11 text-slate-soft">
+              {documentListSummary(list, driveFailed ? null : driveOf)}
+            </span>
           </span>
         </button>
         {clashes.length > 0 && (
@@ -396,11 +607,9 @@ export default function NoAiDocumentListRow({
 
       {expanded && (
         <div className="@container flex flex-col gap-3 border-t border-line px-3 py-3">
-          {turnOnError && <p className={ERROR_CLASS}>Per attivarlo scegli almeno un documento.</p>}
+          {turnOnError && <p className={ERROR_CLASS}>Per attivarlo {needs}.</p>}
           {incomplete && !turnOnError && (
-            <p className={ERROR_CLASS}>
-              Incompleto: scegli almeno un documento, altrimenti le sue parole vanno al modello.
-            </p>
+            <p className={ERROR_CLASS}>Incompleto: {needs}, altrimenti le sue parole vanno al modello.</p>
           )}
 
           <div className="grid grid-cols-1 gap-3 @md:grid-cols-2">
@@ -453,23 +662,23 @@ export default function NoAiDocumentListRow({
           <div className="flex flex-col gap-2.5 rounded-xl border border-line p-3">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
               <div className="text-fs-12 font-semibold text-ink">Quali documenti</div>
-              <div className="w-full @md:w-64">
+              <div className="w-full @md:w-80">
                 <SegmentedControl
                   ariaLabel="Come si scelgono i documenti"
                   options={SELECTION_OPTIONS}
                   value={list.selection}
-                  onChange={value => set('selection', value)}
+                  onChange={chooseSelection}
                 />
               </div>
             </div>
 
-            {rule ? (
+            {list.selection === LIST_SELECTION.rule ? (
               <>
                 <div>
                   <div className="mb-1.5 text-fs-12 font-semibold text-ink">Categorie</div>
                   {categories.length === 0 && gone.length === 0 ? (
                     <p className="text-fs-11 leading-snug text-slate-soft">
-                      Non ci sono categorie (Documenti → Categorie): la regola guarda tutti i documenti.
+                      Non ci sono categorie (Documenti → Categorie): l’elenco guarda tutti i documenti.
                     </p>
                   ) : (
                     <>
@@ -504,7 +713,7 @@ export default function NoAiDocumentListRow({
                             key={`gone-${name}`}
                             type="button"
                             onClick={() => toggleCategory(name)}
-                            title="Questa categoria non è più nell’elenco: togliendola la regola smette di cercarla"
+                            title="Questa categoria non esiste più (Documenti → Categorie): togliendola, l’elenco smette di cercarla"
                             className="rounded-pill border border-danger px-2.5 py-1 text-fs-11 font-medium text-danger line-through transition hover:bg-danger-soft"
                           >
                             {name}
@@ -530,35 +739,17 @@ export default function NoAiDocumentListRow({
                   />
                 </Field>
 
-                <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 @md:grid-cols-2">
-                  <div>
-                    <div className="mb-1.5 text-fs-12 font-semibold text-ink">Ordine</div>
-                    <SegmentedControl
-                      ariaLabel="Ordine dei documenti"
-                      options={SORT_OPTIONS}
-                      value={list.sort}
-                      onChange={value => set('sort', value)}
-                    />
-                  </div>
-                  <div>
-                    <Slider
-                      label="Quanti documenti"
-                      reading={list.limit === 1 ? '1 documento' : `${list.limit} documenti`}
-                      min={1}
-                      max={MAX_LISTING_FILES}
-                      step={1}
-                      value={list.limit}
-                      rangeLabels={['1', `${MAX_LISTING_FILES}`]}
-                      onChange={value => set('limit', value)}
-                    />
-                    {list.limit > COMPACT_LISTING_ABOVE && (
-                      <p className={HELP_TEXT_CLASS}>
-                        Oltre {COMPACT_LISTING_ABOVE} file: elenco che scorre, non anteprime.
-                      </p>
-                    )}
-                  </div>
-                </div>
+                <SortAndLimit list={list} set={set} />
               </>
+            ) : driveList ? (
+              <DriveFolderPicker
+                list={list}
+                entries={entries}
+                folders={driveOf}
+                failed={driveFailed}
+                onChange={changeFields}
+                onOpenDrive={onOpenDrive}
+              />
             ) : (
               <DocumentPicker
                 documents={entries}
@@ -568,7 +759,7 @@ export default function NoAiDocumentListRow({
             )}
           </div>
 
-          <Preview list={list} entries={entries} categories={categories} />
+          <Preview list={list} entries={entries} categories={categories} emptyHint={emptyHint} />
 
           <MoreOptions list={list} set={set} />
 

@@ -1,8 +1,8 @@
 /**
  * Tests the lists of documents without AI (src/features/chat/documentLists/): how a list is kept in the settings,
  * which message shows it (the same words rules as the commands, and no word shared with a command or another list), which
- * documents it picks (a rule over the catalog or a hand-made list, studied and archive-only documents alike), the
- * reply the chat builds from it with no model call, and the pieces around it: the date of a document, the limits of a
+ * documents it picks (a rule over the catalog, a hand-made list or a Google Drive folder, studied and archive-only
+ * documents alike), the reply the chat builds from it with no model call, and the pieces around it: the date of a document, the limits of a
  * listing, the shortcuts that point to a list. The browser code is loaded as it is (support/src-alias.mjs);
  * Firebase, which a few modules reach for, is mocked. Run: npm test.
  */
@@ -42,6 +42,7 @@ const {
   LIST_SELECTION,
   LIST_SORT,
   MAX_FIXED_DOCUMENTS,
+  cleanDrivePath,
   createDocumentList,
   defaultEmptyMessage,
   documentListSummary,
@@ -61,6 +62,8 @@ const {
 const { catalogEntryOf, selectDocuments } = await import(
   src('features/chat/documentLists/selectDocuments.js')
 );
+const { driveFolderOfDocuments, drivePathLabel, driveSubfolders, hasSubfoldersBelow, isInDriveFolder } =
+  await import(src('features/chat/documentLists/driveFolders.js'));
 const { DOCUMENT_LIST_ERROR_MESSAGE, streamDocumentListReply } = await import(
   src('features/chat/documentLists/streamDocumentListReply.js')
 );
@@ -300,7 +303,11 @@ test('a list needs a safe id, everything else has a default', () => {
     nameContains: '',
     sort: 'recent',
     limit: 6,
-    documentIds: []
+    documentIds: [],
+    driveSourceId: '',
+    driveSourceName: '',
+    drivePath: '',
+    includeSubfolders: true
   });
 });
 
@@ -353,24 +360,46 @@ test('the lists of the settings are the array, cleaned; the first of two with on
   assert.deepEqual(normalizeDocumentLists({ noAiDocumentLists: [] }), []);
 });
 
-test('a new list is off, with hand-picked files (none yet), the rule defaults ready, and an id of its own', () => {
+test('a new list is off, reads a Drive folder (none chosen yet), the defaults ready, and an id of its own', () => {
   const taken = [{ id: 'list-aaaaaaaa' }, { id: 'cmd-bbbbbbbb' }];
   const created = createDocumentList(taken);
   assert.match(created.id, /^list-[a-z0-9]{8}$/);
   assert.ok(!taken.some(item => item.id === created.id));
   assert.equal(created.enabled, false);
-  assert.equal(created.selection, 'fixed');
-  assert.deepEqual(created.documentIds, []);
-  // with no file chosen it cannot run, so the panel will not let it be switched on
+  assert.equal(created.selection, 'drive');
+  assert.equal(created.driveSourceId, '');
+  assert.equal(created.includeSubfolders, true);
+  // with no folder chosen it cannot run, so the panel will not let it be switched on
   assert.equal(isDocumentListRunnable(created), false);
-  assert.equal(isDocumentListRunnable({ ...created, documentIds: ['a'] }), true);
+  assert.equal(isDocumentListRunnable({ ...created, driveSourceId: 'src1' }), true);
   // a stored list without `selection` is still a rule: only the factory changed
   assert.equal(normalizeDocumentList({ id: 'list-old' }).selection, 'rule');
   assert.equal(created.sort, 'recent');
   assert.equal(created.limit, 6);
   assert.deepEqual(created.triggers, []);
+  assert.deepEqual(created.documentIds, []);
   // the id of a command never collides: they have another prefix, and `newDocumentListId` skips any taken one
   for (let i = 0; i < 20; i++) assert.ok(newDocumentListId(taken).startsWith('list-'));
+});
+
+test('with no Drive folder connected a new list starts with hand-picked files (none yet) instead', () => {
+  const taken = [{ id: 'list-aaaaaaaa' }];
+  const created = createDocumentList(taken, { driveConnected: false });
+  assert.equal(created.selection, 'fixed');
+  assert.deepEqual(created.documentIds, []);
+  assert.equal(created.enabled, false);
+  assert.equal(created.sort, 'recent');
+  assert.equal(created.limit, 6);
+  assert.equal(isDocumentListRunnable(created), false);
+  assert.equal(isDocumentListRunnable({ ...created, documentIds: ['a'] }), true);
+  // explicitly connected, or no option at all: the Drive folder
+  assert.equal(createDocumentList(taken, { driveConnected: true }).selection, 'drive');
+  assert.equal(createDocumentList(taken, {}).selection, 'drive');
+  // the option is not stored on the list, and the stored shapes are untouched
+  assert.equal('driveConnected' in created, false);
+  assert.equal(normalizeDocumentList({ id: 'list-old', selection: 'fixed' }).selection, 'fixed');
+  assert.equal(normalizeDocumentList({ id: 'list-old', selection: 'drive' }).selection, 'drive');
+  assert.equal(normalizeDocumentList({ id: 'list-old', selection: 'other' }).selection, 'rule');
 });
 
 test('the card title is the list’s name; the empty message is the admin’s, else a default with the name', () => {
@@ -420,6 +449,125 @@ test('the row of a hand-made list says how many documents were chosen, whatever 
   assert.equal(documentListSummary(fixed(['a', 'b', 'c'])), 'Scelti a mano · 3 documenti');
 });
 
+test('a Drive list is kept with its folder: source, path inside it, subfolders on unless said otherwise', () => {
+  const clean = normalizeDocumentList({
+    id: 'list-drive',
+    selection: 'drive',
+    driveSourceId: ' 1AbC_dEf-123 ',
+    driveSourceName: '  Comunicazioni ',
+    drivePath: '/Direzione//2026/',
+    includeSubfolders: false,
+    sort: 'name',
+    limit: 30
+  });
+  assert.equal(clean.selection, 'drive');
+  assert.equal(clean.driveSourceId, '1AbC_dEf-123');
+  assert.equal(clean.driveSourceName, 'Comunicazioni');
+  assert.equal(clean.drivePath, 'Direzione/2026');
+  assert.equal(clean.includeSubfolders, false);
+  assert.equal(clean.sort, 'name');
+  assert.equal(clean.limit, 30);
+  // the fields are there whatever the selection: choosing "Scelti a mano" and back keeps the folder
+  const back = normalizeDocumentList({ ...clean, selection: 'fixed' });
+  assert.equal(back.driveSourceId, '1AbC_dEf-123');
+  assert.equal(back.drivePath, 'Direzione/2026');
+  // anything that is not a Drive id, a string or `false` is the default
+  const odd = normalizeDocumentList({
+    id: 'list-odd',
+    selection: 'drive',
+    driveSourceId: '../etc/passwd',
+    driveSourceName: 7,
+    drivePath: ['Direzione'],
+    includeSubfolders: 'no'
+  });
+  assert.equal(odd.selection, 'drive');
+  assert.equal(odd.driveSourceId, '');
+  assert.equal(odd.driveSourceName, '');
+  assert.equal(odd.drivePath, '');
+  assert.equal(odd.includeSubfolders, true);
+  // a name is as long as 200 characters at most
+  assert.equal(
+    normalizeDocumentList({ id: 'list-long', driveSourceName: 'x'.repeat(500) }).driveSourceName.length,
+    200
+  );
+});
+
+test('a list stored before Drive folders existed reads as it did: same selection, the new fields at their defaults', () => {
+  for (const selection of ['rule', 'fixed', undefined]) {
+    const old = normalizeDocumentList({
+      id: 'list-old',
+      selection,
+      categories: ['Mutuo'],
+      nameContains: 'x',
+      limit: 12,
+      documentIds: ['a']
+    });
+    assert.equal(old.selection, selection ?? 'rule');
+    assert.equal(old.driveSourceId, '');
+    assert.equal(old.drivePath, '');
+    assert.equal(old.includeSubfolders, true);
+    assert.deepEqual(old.categories, ['Mutuo']);
+    assert.equal(old.limit, 12);
+    assert.deepEqual(old.documentIds, ['a']);
+  }
+  assert.equal(normalizeDocumentList({ id: 'list-x', selection: 'magic' }).selection, 'rule');
+});
+
+test('a Drive path has no empty folder names, and keeps the names as Drive spells them', () => {
+  assert.equal(cleanDrivePath(''), '');
+  assert.equal(cleanDrivePath(undefined), '');
+  assert.equal(cleanDrivePath('/'), '');
+  assert.equal(cleanDrivePath('Direzione'), 'Direzione');
+  assert.equal(cleanDrivePath('//Direzione///2026/ '), 'Direzione/2026');
+  assert.equal(cleanDrivePath('Direzione Generale/Circolari 2026'), 'Direzione Generale/Circolari 2026');
+  assert.equal(drivePathLabel('Direzione/2026'), 'Direzione / 2026');
+});
+
+test('the row of a Drive list names the folder, the subfolder when there is one, the order and the limit', () => {
+  const drive = extra =>
+    list({
+      selection: 'drive',
+      driveSourceId: 'src-a',
+      driveSourceName: 'Comunicazioni',
+      limit: 30,
+      ...extra
+    });
+  assert.equal(documentListSummary(drive()), 'Cartella Drive «Comunicazioni» · più recenti, fino a 30');
+  assert.equal(
+    documentListSummary(drive({ drivePath: 'Direzione/2026', sort: 'name', limit: 1 })),
+    'Cartella Drive «Comunicazioni / Direzione / 2026» · per nome, fino a 1'
+  );
+  assert.equal(
+    documentListSummary(drive({ includeSubfolders: false })),
+    'Cartella Drive «Comunicazioni» (senza sottocartelle) · più recenti, fino a 30'
+  );
+  // no folder chosen yet
+  assert.equal(
+    documentListSummary(list({ selection: 'drive', limit: 30 })),
+    'Cartella Drive · nessuna cartella scelta'
+  );
+  // the connected folders, once known, give the name as it is today, and say when the folder is gone
+  const sources = [{ id: 'src-a', name: 'Comunicazioni 2026' }];
+  assert.equal(
+    documentListSummary(drive(), sources),
+    'Cartella Drive «Comunicazioni 2026» · più recenti, fino a 30'
+  );
+  assert.equal(
+    documentListSummary(drive({ drivePath: 'Direzione', includeSubfolders: false }), []),
+    'Cartella Drive «Comunicazioni / Direzione» (non più collegata, senza sottocartelle) · più recenti, fino a 30'
+  );
+  // a folder saved without its name still gets a row
+  assert.equal(
+    documentListSummary(drive({ driveSourceName: '' })),
+    'Cartella Drive «cartella senza nome» · più recenti, fino a 30'
+  );
+  // the other kinds of list read as before when the sources are given
+  assert.equal(
+    documentListSummary(list({ selection: 'rule', limit: 8 }), sources),
+    'tutti i documenti · più recenti, fino a 8'
+  );
+});
+
 // ── which message shows a list ───────────────────────────────────────────────
 
 test('a message shows a list only when it is exactly one of its words, as for a command', () => {
@@ -446,6 +594,27 @@ test('a list that is off, or fixed with no document, does not answer', () => {
   assert.equal(documentListFor('comunicazioni', [chosen])?.id, 'list-comunic');
   // a rule always can run: it may match nothing, and then says so
   assert.equal(isDocumentListRunnable(list()), true);
+});
+
+test('a Drive list needs a folder to run, and one whose folder is gone still runs (it shows nothing)', () => {
+  const drive = extra => list({ selection: 'drive', ...extra });
+  assert.equal(isDocumentListRunnable(drive()), false);
+  assert.equal(isDocumentListRunnable(drive({ driveSourceId: 'src-a' })), true);
+  // rules and hand-made lists are judged as before
+  assert.equal(isDocumentListRunnable(list({ selection: 'rule' })), true);
+  assert.equal(isDocumentListRunnable(list({ selection: 'fixed' })), false);
+  assert.equal(isDocumentListRunnable(list({ selection: 'fixed', documentIds: ['a'] })), true);
+  assert.equal(isDocumentListRunnable(null), false);
+
+  // on only when switched on and able to run: its words go to the model otherwise
+  const without = drive({ triggers: ['comunicazioni'] });
+  assert.equal(isDocumentListOn(without), false);
+  assert.equal(documentListFor('comunicazioni', [without]), null);
+  const full = drive({ triggers: ['comunicazioni'], driveSourceId: 'src-a' });
+  assert.equal(isDocumentListOn(full), true);
+  assert.equal(documentListFor('comunicazioni', [full]), full);
+  assert.equal(documentListFor('qualsiasi cosa', [full], full.id), full);
+  assert.equal(isDocumentListOn({ ...full, enabled: false }), false);
 });
 
 test('a shortcut that names a list shows it whatever the text says, if it exists and is on', () => {
@@ -616,6 +785,192 @@ test('a hand-made list of fifty is shown whole, and no list ever shows more than
   assert.equal(selectDocuments(many, { ...list(), limit: 9000 }).length, 50);
 });
 
+// ── a Google Drive folder ────────────────────────────────────────────────────
+
+// two connected folders, the way the sync leaves their documents: `drivePath` is the subfolder inside the source
+// ('' = its own folder), `driveSourceIds` the sources a file belongs to
+const driveEntry = (id, name, source, path, extra = {}) =>
+  entry(id, name, { driveSourceIds: [source], drivePath: path, ...extra });
+const DRIVE_CATALOG = [
+  driveEntry('r-1125', 'Circolare 25-11.pdf', 'src-a', '', { date: day(2026, 11, 25) }),
+  driveEntry('r-1001', 'Circolare 01-10.pdf', 'src-a', '', { date: day(2026, 10, 1), mode: 'archive' }),
+  driveEntry('d-1120', 'Direzione 20-11.pdf', 'src-a', 'Direzione', { date: day(2026, 11, 20) }),
+  driveEntry('d-0501', 'Direzione 01-05.pdf', 'src-a', 'Direzione', { date: day(2026, 5, 1) }),
+  driveEntry('d26-1110', 'Direzione 10-11.pdf', 'src-a', 'Direzione/2026', { date: day(2026, 11, 10) }),
+  driveEntry('d26-nodate', 'Direzione senza data.pdf', 'src-a', 'Direzione/2026'),
+  driveEntry('d25-1201', 'Direzione 01-12-2025.pdf', 'src-a', 'Direzione/2025', { date: day(2025, 12, 1) }),
+  // a folder named almost the same: it is not inside «Direzione»
+  driveEntry('dg-1', 'Direzione Generale.pdf', 'src-a', 'Direzione Generale', { date: day(2026, 11, 29) }),
+  driveEntry('m-1', 'Moduli.pdf', 'src-a', 'Moduli/Mutui', { date: day(2026, 3, 3) }),
+  // another folder, with a path of the same name
+  driveEntry('b-1', 'Altra cartella 1.pdf', 'src-b', '', { date: day(2026, 11, 30) }),
+  driveEntry('b-2', 'Altra cartella 2.pdf', 'src-b', 'Direzione', { date: day(2026, 11, 28) }),
+  // reached from both folders
+  entry('both', 'Doppio.pdf', {
+    driveSourceIds: ['src-a', 'src-b'],
+    drivePath: 'Direzione',
+    date: day(2026, 11, 15)
+  }),
+  // not from Drive at all, and an entry with no Drive fields (a catalog from before they existed)
+  entry('up-1', 'Caricato a mano.pdf', { date: day(2026, 11, 29), driveSourceIds: [], drivePath: '' }),
+  entry('old-1', 'Senza campi Drive.pdf', { date: day(2026, 11, 27) })
+];
+const fromDrive = (extra, catalog = DRIVE_CATALOG) =>
+  pick({ selection: 'drive', driveSourceId: 'src-a', limit: 50, ...extra }, catalog);
+
+test('a Drive list shows the documents of its folder, studied and archive-only, newest first, undated last', () => {
+  // the whole source: its own files and every subfolder; nothing from another folder or from no folder
+  assert.deepEqual(fromDrive(), [
+    'dg-1',
+    'r-1125',
+    'd-1120',
+    'both',
+    'd26-1110',
+    'r-1001',
+    'd-0501',
+    'm-1',
+    'd25-1201',
+    'd26-nodate'
+  ]);
+  // another folder has its own documents, and a file reached from both is in both
+  assert.deepEqual(fromDrive({ driveSourceId: 'src-b' }), ['b-1', 'b-2', 'both']);
+});
+
+test('a Drive list can be the source’s own files only, or a subfolder with or without the folders below it', () => {
+  // the source's own folder alone: no subfolder
+  assert.deepEqual(fromDrive({ includeSubfolders: false }), ['r-1125', 'r-1001']);
+  // «Direzione» and everything below it
+  assert.deepEqual(fromDrive({ drivePath: 'Direzione' }), [
+    'd-1120',
+    'both',
+    'd26-1110',
+    'd-0501',
+    'd25-1201',
+    'd26-nodate'
+  ]);
+  // «Direzione» alone
+  assert.deepEqual(fromDrive({ drivePath: 'Direzione', includeSubfolders: false }), [
+    'd-1120',
+    'both',
+    'd-0501'
+  ]);
+  // a deeper path, with or without anything below it
+  assert.deepEqual(fromDrive({ drivePath: 'Direzione/2026' }), ['d26-1110', 'd26-nodate']);
+  assert.deepEqual(fromDrive({ drivePath: 'Direzione/2026', includeSubfolders: false }), [
+    'd26-1110',
+    'd26-nodate'
+  ]);
+  // a folder with no file of its own, only subfolders: empty alone, full with them
+  assert.deepEqual(fromDrive({ drivePath: 'Moduli', includeSubfolders: false }), []);
+  assert.deepEqual(fromDrive({ drivePath: 'Moduli' }), ['m-1']);
+  // a path matches whole folder names: «Direzione» is not «Direzione Generale», and the reverse
+  assert.ok(!fromDrive({ drivePath: 'Direzione' }).includes('dg-1'));
+  assert.deepEqual(fromDrive({ drivePath: 'Direzione Generale' }), ['dg-1']);
+  assert.deepEqual(fromDrive({ drivePath: 'Direzione Gen' }), []);
+  // the same path in the other folder is another set of files
+  assert.deepEqual(fromDrive({ driveSourceId: 'src-b', drivePath: 'Direzione' }), ['b-2', 'both']);
+  // a path that does not exist, or that was typed with stray slashes
+  assert.deepEqual(fromDrive({ drivePath: 'Inesistente' }), []);
+  assert.deepEqual(fromDrive({ drivePath: '/Direzione/2026/' }), ['d26-1110', 'd26-nodate']);
+});
+
+test('a Drive list whose folder was removed, or that has none yet, matches nothing, not every document', () => {
+  // the server takes a source's documents out of the archive with it, so no entry names it any more
+  assert.deepEqual(fromDrive({ driveSourceId: 'src-removed' }), []);
+  assert.deepEqual(fromDrive({ driveSourceId: '' }), []);
+  // a document that left the folder (the sync took the source off its `driveSourceIds`) is gone from the list
+  const left = DRIVE_CATALOG.map(e => (e.id === 'r-1125' ? { ...e, driveSourceIds: [] } : e));
+  assert.ok(!fromDrive({}, left).includes('r-1125'));
+  // an empty catalog is an empty list, and no error
+  assert.deepEqual(fromDrive({}, []), []);
+});
+
+test('a Drive list is sorted and cut like a rule: most recent or by name, the first `limit`', () => {
+  assert.deepEqual(fromDrive({ limit: 3 }), ['dg-1', 'r-1125', 'd-1120']);
+  assert.deepEqual(fromDrive({ drivePath: 'Direzione', sort: 'name', includeSubfolders: false }), [
+    'd-0501',
+    'd-1120',
+    'both'
+  ]);
+  assert.deepEqual(fromDrive({ drivePath: 'Direzione', sort: 'name', limit: 2 }), ['d-0501', 'd25-1201']);
+  // six unless said otherwise, and never more than fifty
+  assert.equal(pick({ selection: 'drive', driveSourceId: 'src-a' }, DRIVE_CATALOG).length, 6);
+  const many = Array.from({ length: 70 }, (_, i) =>
+    driveEntry(`n${i}`, `Doc ${i}.pdf`, 'src-a', '', { date: day(2026, 1, 1) + i })
+  );
+  assert.equal(fromDrive({ limit: 50 }, many).length, 50);
+  assert.equal(
+    selectDocuments(many, { ...list({ selection: 'drive', driveSourceId: 'src-a' }), limit: 9000 }).length,
+    50
+  );
+  // the rule's fields mean nothing to it
+  assert.deepEqual(fromDrive({ categories: ['Mutuo'], nameContains: 'inesistente', limit: 3 }), [
+    'dg-1',
+    'r-1125',
+    'd-1120'
+  ]);
+  // and the lists that are not Drive ones ignore the Drive fields
+  assert.deepEqual(
+    pick({ selection: 'fixed', documentIds: ['m-1'], driveSourceId: 'src-b' }, DRIVE_CATALOG),
+    ['m-1']
+  );
+  assert.equal(
+    pick({ categories: [], driveSourceId: 'src-b', limit: 50 }, DRIVE_CATALOG).length,
+    DRIVE_CATALOG.length
+  );
+});
+
+test('the subfolders to choose from are the ones that appear in the documents’ paths, with the folders on the way', () => {
+  assert.deepEqual(driveSubfolders(DRIVE_CATALOG, 'src-a'), [
+    'Direzione',
+    'Direzione/2025',
+    'Direzione/2026',
+    'Direzione Generale',
+    'Moduli',
+    'Moduli/Mutui'
+  ]);
+  assert.deepEqual(driveSubfolders(DRIVE_CATALOG, 'src-b'), ['Direzione']);
+  assert.deepEqual(driveSubfolders(DRIVE_CATALOG, 'src-removed'), []);
+  assert.deepEqual(driveSubfolders(DRIVE_CATALOG, ''), []);
+  assert.deepEqual(driveSubfolders(undefined, 'src-a'), []);
+  // numbers are read as numbers, like in a file manager
+  const numbered = ['10', '2', '1'].map(n => driveEntry(`n${n}`, `${n}.pdf`, 'src-a', `Anno ${n}`));
+  assert.deepEqual(driveSubfolders(numbered, 'src-a'), ['Anno 1', 'Anno 2', 'Anno 10']);
+
+  const folders = driveSubfolders(DRIVE_CATALOG, 'src-a');
+  assert.equal(hasSubfoldersBelow(folders, ''), true);
+  assert.equal(hasSubfoldersBelow(folders, 'Direzione'), true);
+  assert.equal(hasSubfoldersBelow(folders, 'Direzione/2026'), false);
+  assert.equal(hasSubfoldersBelow(folders, 'Direzione Generale'), false);
+  assert.equal(hasSubfoldersBelow([], ''), false);
+
+  assert.equal(isInDriveFolder(DRIVE_CATALOG[0], { driveSourceId: 'src-a' }), true);
+  assert.equal(isInDriveFolder(DRIVE_CATALOG[0], { driveSourceId: '' }), false);
+  assert.equal(isInDriveFolder(DRIVE_CATALOG[0], undefined), false);
+  assert.equal(isInDriveFolder(null, { driveSourceId: 'src-a' }), false);
+});
+
+test('switching a hand-made list to a Drive folder: the folder its documents all come from, if there is one', () => {
+  const folder = ids => driveFolderOfDocuments(DRIVE_CATALOG, ids);
+  assert.deepEqual(folder(['d-1120', 'd-0501']), { driveSourceId: 'src-a', drivePath: 'Direzione' });
+  assert.deepEqual(folder(['r-1125', 'r-1001']), { driveSourceId: 'src-a', drivePath: '' });
+  // a file reached from two folders counts for the one they all share
+  assert.deepEqual(folder(['d-1120', 'both']), { driveSourceId: 'src-a', drivePath: 'Direzione' });
+  assert.deepEqual(folder(['b-2', 'both']), { driveSourceId: 'src-b', drivePath: 'Direzione' });
+  // a file that is gone is left out of the reckoning
+  assert.deepEqual(folder(['d-1120', 'cancellato']), { driveSourceId: 'src-a', drivePath: 'Direzione' });
+  // none, or none left: nothing to preselect
+  assert.equal(folder([]), null);
+  assert.equal(folder(['cancellato']), null);
+  // different paths, different folders, or one that is not from Drive
+  assert.equal(folder(['d-1120', 'd26-1110']), null);
+  assert.equal(folder(['d-1120', 'b-2']), null);
+  assert.equal(folder(['d-1120', 'up-1']), null);
+  assert.equal(folder(['up-1']), null);
+  assert.equal(folder(['old-1']), null);
+  assert.equal(driveFolderOfDocuments(undefined, ['a']), null);
+});
+
 test('the panel’s preview sees what the chat will see: a Firestore document becomes the same entry', () => {
   const entryOf = catalogEntryOf(
     {
@@ -633,9 +988,32 @@ test('the panel’s preview sees what the chat will see: a Firestore document be
     name: 'Comunicazione.pdf',
     mode: 'archive',
     categories: ['Direzione'],
-    date: Date.parse('2026-11-25T08:00:00Z')
+    date: Date.parse('2026-11-25T08:00:00Z'),
+    driveSourceIds: [],
+    drivePath: ''
   });
   assert.equal(catalogEntryOf({ id: 'x', name: 'X' }, CATEGORIES).mode, 'studied');
+});
+
+test('a Drive document keeps its sources and its folder in the entry, a document that is not from Drive has none', () => {
+  const drive = catalogEntryOf(
+    {
+      id: 'drive-1',
+      name: 'Comunicazione.pdf',
+      source: 'drive',
+      driveSourceIds: ['src-a', 'src-b'],
+      drivePath: 'Direzione/2026'
+    },
+    CATEGORIES
+  );
+  assert.deepEqual(drive.driveSourceIds, ['src-a', 'src-b']);
+  assert.equal(drive.drivePath, 'Direzione/2026');
+  const uploaded = catalogEntryOf(
+    { id: 'up-1', name: 'Logo.png', driveSourceIds: 'no', drivePath: 7 },
+    CATEGORIES
+  );
+  assert.deepEqual(uploaded.driveSourceIds, []);
+  assert.equal(uploaded.drivePath, '');
 });
 
 // ── the reply ────────────────────────────────────────────────────────────────
@@ -712,6 +1090,36 @@ test('a file with no date has none on the card; fifty files make a card of fifty
 
   const fifty = await reply({ categories: [], limit: 50 });
   assert.equal(fifty.end.files.length, 50);
+});
+
+test('a Drive list shows a card of its folder’s newest files, with no model and no tokens', async () => {
+  world.catalog = DRIVE_CATALOG;
+  const { end, text, done } = await reply({
+    name: 'Circolari',
+    selection: 'drive',
+    driveSourceId: 'src-a',
+    drivePath: 'Direzione',
+    includeSubfolders: false,
+    limit: 2
+  });
+  assert.equal(end.reason, 'listing');
+  assert.equal(end.label, 'Circolari');
+  assert.deepEqual(end.files, [
+    { documentId: 'd-1120', documentName: 'Direzione 20-11.pdf', documentDate: '2026-11-20' },
+    { documentId: 'both', documentName: 'Doppio.pdf', documentDate: '2026-11-15' }
+  ]);
+  assert.equal(text, 'Ecco i file (2).');
+  assert.equal(done.model, 'elenco');
+  assert.deepEqual(done.usage, { input: 0, output: 0, thinking: 0 });
+
+  // a folder that is gone shows the admin's message, not every file
+  const gone = await reply({
+    selection: 'drive',
+    driveSourceId: 'src-removed',
+    emptyMessage: 'Cartella non disponibile.'
+  });
+  assert.equal(gone.text, 'Cartella non disponibile.');
+  assert.equal('files' in gone.end, false);
 });
 
 test('a list that matches nothing shows no card, only the admin’s message (or the default one)', async () => {

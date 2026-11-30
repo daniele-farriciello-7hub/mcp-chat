@@ -1,6 +1,6 @@
 /**
  * "Documenti senza AI", in the Documents tab: lists of documents that appear in a moment, without the model. Each is a
- * fixed answer to an exact message (or to a shortcut that names it): a card of files, picked by a rule or by hand,
+ * fixed answer to an exact message (or to a shortcut that names it): a card of files, from a Drive folder, picked by hand or by category,
  * with the usual download buttons (features/chat/documentLists). Like the commands without AI of the Database tab
  * (NoAiCommandsSection.jsx) the list is part of the shared settings object (`settings.noAiDocumentLists`), so the
  * panel's "Salva" bar applies — unlike the rest of this tab, which saves as it goes. The admin adds, edits, switches off
@@ -11,7 +11,8 @@
  * (Firestore), `categories` the admins' list. `shortcuts` are the welcome-screen tiles (`settings.shortcuts`, the same
  * shared settings object, so the same "Salva" saves them): a list is linked to one of them (or to a new one) from its
  * editor, and on deletion may take it away (features/shortcuts/listTiles.js); `onOpenShortcut(index)` goes to a tile in
- * Scorciatoie.
+ * Scorciatoie. The Drive folders a list can show (`selection: 'drive'`) are read from the `drive` function when the section
+ * opens (features/drive/useDriveFolders.js); `onOpenDrive()` takes the admin to the Drive view to connect one.
  */
 'use client';
 
@@ -24,6 +25,7 @@ import { createDocumentList } from '@/features/chat/documentLists/documentListSe
 import { catalogEntryOf } from '@/features/chat/documentLists/selectDocuments';
 import { byName } from '@/features/documents/documentDate';
 import { INDEXING_STATUS } from '@/features/documents/schema';
+import { useDriveFolders } from '@/features/drive/useDriveFolders';
 import { withoutTilesPointingTo } from '@/features/shortcuts/listTiles';
 import { noAiTargets } from '@/features/shortcuts/noAiTargets';
 import NoAiDocumentListRow from './NoAiDocumentListRow';
@@ -36,11 +38,13 @@ export default function NoAiDocumentListsSection({
   onChange,
   shortcuts = [],
   onShortcutsChange = () => {},
-  onOpenShortcut
+  onOpenShortcut,
+  onOpenDrive
 }) {
   const [expandedId, setExpandedId] = useState(null);
+  const { folders: driveFolders, failed: driveFailed } = useDriveFolders();
 
-  // the indexed documents as the chat will see them, by name: what a rule picks from and a hand-made list chooses from
+  // the indexed documents as the chat will see them, by name: what a by-category list picks from and a hand-made list chooses from
   const entries = useMemo(
     () =>
       documents
@@ -60,7 +64,8 @@ export default function NoAiDocumentListsSection({
   );
 
   const add = () => {
-    const list = createDocumentList(owners);
+    // a new list reads a Drive folder, unless none is connected (or they are not known yet): then hand-picked files
+    const list = createDocumentList(owners, { driveConnected: Boolean(driveFolders?.length) });
     onChange([...lists, list]);
     setExpandedId(list.id);
   };
@@ -99,6 +104,9 @@ export default function NoAiDocumentListsSection({
             targets={targets}
             onShortcutsChange={onShortcutsChange}
             onOpenTile={onOpenShortcut}
+            driveFolders={driveFolders}
+            driveFailed={driveFailed}
+            onOpenDrive={onOpenDrive}
             onDelete={withTiles => remove(list, withTiles)}
           />
         ))}
