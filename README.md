@@ -57,11 +57,12 @@ src/
     chat/                  agent (Gemini streaming + tools), conversation state, voice input, chat UI
       tools/               tools the model can call and their dispatcher (see "Model tools" below)
       commands/            commands without AI (settings.noAiCommands): trigger matching, format registry, runner, composers
+      documentLists/       lists of documents without AI (settings.noAiDocumentLists): settings, trigger matching, selection, reply
     charts/                charts drawn in the chat: data helpers and the SVG component
     history/               conversation history client, Storico tab (admin)
     shortcuts/             personal shortcuts and their admin views
     navigation/            the sidebar of both pages: frame (rail, drawer), entries, account menu — see "Sidebar" below
-    documents/             archive schema, store, indexing + background queue, chat catalog, Documents tab
+    documents/             archive schema, store, indexing + background queue, modes and categories, archive search, chat catalog, Documents tab
     database/              db connections schema/store, schema scan, card drafting, chat schema, Database tab
     drive/                 Google Drive sources: the "Drive" view of the Documents tab, `drive` function client
     settings/              settings store and defaults, model list, settings panel
@@ -83,7 +84,7 @@ functions/
     db/                    MariaDB/MySQL pool, schema introspection, SQL validation, credential encryption, xlsx
     drive/                 Google Drive → archive sync: Drive client, listing, change plan, notification
                            channels, server-side indexing, source store, scheduler tick
-  scripts/                 tests, smoke test, response inspection, schema migration
+  scripts/                 tests (also of browser modules from src/, loaded through support/src-alias.mjs), smoke test, response inspection, schema migration
 ```
 
 ## Conventions
@@ -112,10 +113,10 @@ Shown for production; development has the same layout under `apps/assistente-7hu
 `Storage assistente-7hub-development/` (DEPLOY.md).
 
 ```
-apps/assistente-7hub/documents/{id}       document metadata, source (upload|drive), indexingStatus (pending|done|failed), indexCard, description (images); drive* fields for Drive files
+apps/assistente-7hub/documents/{id}       document metadata, source (upload|drive), indexingStatus (pending|done|failed), indexCard, description (images), mode (studied|archive), categories, categoriesManual; drive* fields for Drive files
 apps/assistente-7hub/driveSources/{id}    a linked Drive folder or PDF: frequency, next/last run and result, lease, webhook state — server only
   /channels/{id}                          its Drive notification channels
-apps/assistente-7hub/config/settings      chatModel, indexingModel, instructions, historyLimit, shortcuts, noAiCommands…
+apps/assistente-7hub/config/settings      chatModel, indexingModel, instructions, documentCategories, historyLimit, shortcuts, noAiCommands, noAiDocumentLists…
 apps/assistente-7hub/dbConnections/{id}   database connection config (host, port, user…), never the password
   /tables/{t}                             per table: columns, keys, enabled, card { summary, columns }
 apps/assistente-7hub/dbSecrets/{id}       encrypted database password
@@ -191,7 +192,7 @@ name, title, description) and the tab components take `subsection` and draw only
 | --------------------------------- | ------------------------------------------------------------------------------------- |
 | Modello IA                        | Istruzioni · Modelli · Uso dei documenti · Risposte · Grafici · Memoria e trasparenza |
 | Scorciatoie                       | Riquadri · Personali                                                                  |
-| Documenti                         | Da indicizzare · Con errore · Indicizzati · Drive (the four views of the archive)     |
+| Documenti                         | Da indicizzare · Con errore · Indicizzati · Drive · Categorie · Documenti senza AI    |
 | Database                          | Connessioni · Istruzioni e modello · Limiti · Comandi senza AI                        |
 | Storico (under "Assistente")      | Panoramica · Conversazioni · Salvataggio                                              |
 | 7Hub                              | Istruzioni · Strumenti                                                                |
@@ -289,7 +290,8 @@ Outgoing messages also carry the legacy Italian `tipo` key, and legacy incoming 
 ## Chat and documents
 
 - The chat model, instructions, temperature and history limit come from settings (admin panel).
-- On every message the assistant receives the list of indexed documents (name + index card) and can call
+- On every message the assistant receives the list of indexed documents to study (name + index card + categories;
+  the archive-only ones are not in it, see "Studied documents and archive files" below) and can call
   `read_document` to open one in full; the file goes back to Gemini as `fileData` inside the
   `functionResponse`.
 - Indexing runs in the browser with the **indexing model** chosen in settings and no output token limit, in
@@ -332,6 +334,73 @@ Outgoing messages also carry the legacy Italian `tipo` key, and legacy incoming 
   catalog directly: editing it on an indexed image needs no re-index (`updateDocumentDescription` only drops
   the cached catalog), the "Aggiorna anche la scheda" button is there for when the card should follow.
 
+### Studied documents and archive files
+
+Every document is one of two kinds (`mode` on the document, `features/documents/archiveMode.js`; a document
+without it is a studied one, so everything uploaded before keeps working):
+
+|                      | **Studia** (`studied`)                                        | **Solo archivio** (`archive`)                                                                       |
+| -------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| What Vale does       | reads the file and answers about its content                  | recognises the file and hands it over, never answers about its content                              |
+| Index card           | full: summary, institutes, products, topics, keywords         | short (`indexCard.light`): 1–2 sentences, 5–10 keywords, institutes and products only if obvious    |
+| Instructions         | the admin's (Configurazione → Modello IA → Uso dei documenti) | a dedicated short prompt, fixed in the code (no admin text, no attached guides)                     |
+| In the system prompt | one line per document, on every turn                          | **never**: one line says that N archive files exist and how to search them                          |
+| `read_document`      | opens the file                                                | refuses, with a message telling the model to say the file is available for download and to offer it |
+| Found with           | the list in the prompt                                        | `search_archive`, then `offer_files` / `share_file`                                                 |
+
+- **Choosing the mode.** Before uploading, the Documents tab asks "Studia" or "Solo archivio" (default: Studia);
+  the choice applies to the files picked next. It is changed later per document: on the row of a file not yet
+  indexed, in the open card of an indexed one, or on several at once (checkboxes + "Studia" / "Solo archivio"
+  in the Indicizzati list). Studied → archive only changes the mode (the full card is more than the short one
+  needs). Archive → studied on a document that has only the short card drops it to "pending" and queues the
+  full card (`documentMode.js`); until it is written the chat does not read it.
+- **Drive documents** are studied by default and changed the same way, from the browser. This is a plain
+  `updateDoc` of `mode`, `categories` and `categoriesManual`: the Drive sync (`functions/src/drive/syncSource.js`)
+  updates only the fields it names, so it never writes or clears them (a test in
+  `functions/scripts/archive-indexer.test.mjs` covers the server indexer; the browser already updates Drive
+  documents, to retry a failed card). No new action of the `drive` function was needed. When the sync does
+  re-index a Drive document (content changed, "Reindicizza tutto"), the server reads the stored `mode` and
+  `categoriesManual` right before the call and writes the right card.
+- **The rule for the model** (`ARCHIVE_RULES` in `chat/systemPrompt.js`, not editable like `FILE_SHARING_RULES`):
+  archive files are for finding and delivering; never answer about their content, say the file is available
+  and offer it.
+- **Chat plumbing**: `getChatCatalog` returns every indexed document with its `mode` and visible categories;
+  `buildSystemInstruction` lists only the studied ones (`catalogBlock`), `agent.js` offers `read_document`
+  only when there are studied documents and `search_archive` whenever there is any document (it searches all of
+  them, see below), and passes the whole catalog to `share_file` / `offer_files`, which therefore accept archive
+  ids. Each catalog entry also carries `date` (see "Listings" below).
+
+### Categories
+
+A fixed list of names kept by the admins, `documentCategories` in the settings (Configurazione → Documenti →
+**Categorie**: add, rename, remove, reorder; every change is saved at once, like the rest of the Documents
+tab). Seed: Mutuo, Cessione del quinto, Prestito, Policy banca, Modulistica, Contratti, Procedure interne,
+Marketing. `features/documents/categories.js` is the single place that decides what a category is.
+
+- **Assignment**: at indexing (both kinds, uploads in the browser and Drive on the server) Gemini picks 1–3
+  categories **from the list only**: the schema's `enum`, the prompt and, last, `pickCategories` (which drops any
+  name not in the list, spelled as in the list) all enforce it. Stored as `categories` on the document.
+  `functions/src/drive/indexCard.js` keeps copies (`pickCategories`, `categoryUpdate`, the schema pieces, the
+  default list); `functions/scripts/archive-categories.test.mjs` runs both over the same cases and compares the
+  source text of the pieces that are prompt or schema.
+- **Manual corrections**: in the open card of an indexed document the admin switches categories on and off
+  (at most 3). That writes `categoriesManual: true`: from then on indexing neither asks for nor writes
+  `categories` on that document (`categoryUpdate`). "Lascia scegliere a Gemini" gives it back.
+- **"Classifica"** (`classifyCategories.js`, buttons in Categorie and above the Indicizzati list): for indexed
+  documents with no category left in the list and not set by hand it makes one short call per document (3 at a
+  time) with the indexing model, from the card already written (no file is read), and writes **only**
+  `categories`. It runs in the browser for uploaded and Drive documents alike, which is why no server action is
+  needed: the sync never touches that field. Above the Indicizzati list it works on what the filters show, so a
+  few documents can be classified without touching the rest (type part of the name first).
+- **Removing a category** from the list leaves the name written on the documents but unseen: the panel, the
+  filters, the chat and the search all go through `visibleCategories`, and "Classifica" counts such a document
+  as having none. Putting the name back brings it back. **Renaming** is different: the documents that carry the
+  old name are updated to the new one (`renameCategoryOnDocuments`).
+- **Where they show**: pills on every indexed row, a category filter and a mode filter (Studiati / Archivio /
+  Tutti) next to the name filter on every list, `Categorie: …` on the catalog line of a studied document, the
+  `category` argument of `search_archive`. Permissions or profiles by category are not part of this: the field
+  is just kept clean for that.
+
 ## Google Drive sync
 
 Documents → **Drive** links Drive folders (sub-folders included) and single PDFs to the archive. The server
@@ -352,6 +421,9 @@ polling it.
   the server with Gemini on Vertex, with the same model, instructions, attachments, schema and prompt as the
   browser (`functions/src/drive/indexCard.js` is a copy of `features/documents/indexing.js`: keep them
   identical; a test fails if they drift) and the same fields on the document.
+- **Mode and categories** of a Drive document (studied / archive only, categories and their manual flag) are set
+  from the browser and survive every sync: the run updates only the fields it names. See "Studied documents and
+  archive files" above.
 - **Removal**: a file deleted from Drive, or no longer inside any linked source, leaves the archive (Firestore
   entry and Storage file) at the next run, and the chat catalog follows. A file reachable from two sources is
   one document (`driveSourceIds`) and goes only when none holds it. A source that cannot be read in full (a
@@ -391,17 +463,18 @@ The model never calls an API itself: it returns a `functionCall` (name + JSON ar
 runs the matching handler in `chat/tools/`, and the result goes back as a `functionResponse`, up to the
 "giri" limit in settings.
 
-| Tool              | What it does                                                                                  |
-| ----------------- | --------------------------------------------------------------------------------------------- |
-| `read_document`   | opens an indexed document in full                                                             |
-| `share_file`      | shows an archive file (logo, image, PDF…) with a preview and a "Scarica" button               |
-| `offer_files`     | thumbnails of 1–6 archive files to pick from, when several match or none matches exactly      |
-| `ask_options`     | 2–5 clickable answers to an ambiguous question — see "Clarifying questions" below             |
-| `describe_table`  | columns and card of one enabled table                                                         |
-| `query_database`  | one read-only `SELECT`, rows go back to the model (capped by the admin)                       |
-| `export_database` | the model writes the query; the server builds the .xlsx on click, up to the admin's row limit |
-| `export_excel`    | a table the model already has (e.g. from documents) as .xlsx                                  |
-| `show_chart`      | a chart drawn by the app — see below                                                          |
+| Tool              | What it does                                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| `read_document`   | opens an indexed document in full                                                                          |
+| `search_archive`  | finds documents (any mode) by words and category, best match or most recent first: 10 by default, up to 50 |
+| `share_file`      | shows an archive file (logo, image, PDF…) with a preview and a "Scarica" button                            |
+| `offer_files`     | 1–N files (N = `listingDefaultFiles`, up to 50 when a number is asked for): to pick from or to list        |
+| `ask_options`     | 2–5 clickable answers to an ambiguous question — see "Clarifying questions" below                          |
+| `describe_table`  | columns and card of one enabled table                                                                      |
+| `query_database`  | one read-only `SELECT`, rows go back to the model (capped by the admin)                                    |
+| `export_database` | the model writes the query; the server builds the .xlsx on click, up to the admin's row limit              |
+| `export_excel`    | a table the model already has (e.g. from documents) as .xlsx                                               |
+| `show_chart`      | a chart drawn by the app — see below                                                                       |
 
 Every tool shows the operator an activity card in plain language ("Sto leggendo…", "Dati letti", "File
 pronto"), never the tool name or its arguments; admins also see the SQL that ran. A tool that fails still
@@ -411,17 +484,91 @@ può aprire documenti o interrogare il database" (default 6 giri).
 
 ### `read_document` — open a document
 
-- The model always receives the list of indexed documents with their index cards; it opens one in full only
-  when the card is not enough.
+- The model always receives the list of indexed **studied** documents with their index cards; it opens one in
+  full only when the card is not enough. An archive file (`mode: 'archive'`) is refused: the answer says it can
+  be offered or delivered but is not read to answer, and tells the model to say so in a line and offer it. The
+  check is made on the cached catalog and again on the stored document (so a file switched to archive a
+  minute ago is refused too).
 - The file goes back to Gemini as `fileData` inside the `functionResponse`: the model reads the original
   (PDF, Word…), not an extracted text. Only ids from the list are accepted.
 - The same document opened twice in one answer shows one card. No admin limit: the cost is the document size.
 
+### `search_archive` — find files and build listings
+
+- The archive files are not in the system prompt (only their count, and how to search). The arguments are `query`,
+  `category`, `sort` and `limit`: free text and/or a category of the admins' list (the argument is an enum of it),
+  `sort` `relevance` (default) or `recent`, `limit` how many files come back. It runs in the browser over the catalog
+  the chat already loaded (`documents/searchArchive.js`): text folded for capitals, accents and punctuation, filler
+  words dropped, a crude Italian stem ("mutuo" finds "mutui"), then a score per query word by where it is found — file name 5,
+  keywords / categories / institutes / products 3, description and card text 1 — plus a bonus when every word is
+  found and one when the words appear in a row in the name. No embeddings, no server. It answers with `ok`,
+  `total`, `shown`, `sorted`, `files` (each `id`, `name`, `description`, `categories`, `mode` and `date` when it has
+  one) and a `note`. `query` may be empty with a category, which lists the category, or with `sort: "recent"`,
+  which is the whole archive newest first; an unknown category is answered with the list.
+- **Every indexed document is searched, studied ones too** (each result says its `mode`). It used to be archive
+  files only, but a listing is not a job for the model reading the system prompt's list: asked for "the
+  communications sent by Direzione, most recent first", it composed the list from the prompt and dropped the newest
+  ones (and `search_archive` was not even offered when there were no archive files). Here the filter, the order and
+  the count are exact. Putting a date in every line of the prompt would cost tokens on every turn for something
+  this tool answers on demand, so the prompt is unchanged.
+- **Limits.** `limit` is 10 when not given, 6 (the admin's `listingDefaultFiles`, see "Listings") when it comes with a
+  `list_title`, and at most 50 (`documents/listingLimits.js`: `DEFAULT_LISTING_FILES` 6, the factory value of that
+  setting; `MAX_LISTING_FILES` 50, the cap; anything that is not a number is the default). With `sort: "recent"` the same filter
+  (words, category) applies and the matches are ordered from the most recent document, undated ones last, the score and
+  then the name breaking ties.
+- **The date of a document** (`documents/documentDate.js`, `documentDateMs`): a date written in the file name wins
+  (ISO `2026-11-25`, also with `_` or `.`, or Italian `25-11-2026`, `25/11/2026`, `25.11.2026`; the first real calendar
+  date, years 2000 to 2099, so a whole batch synced the same day still sorts by the day each file is from), else
+  `driveModifiedTime` for a Drive document (the content's date; `createdAt` there is only when the sync first saw the
+  file), else `createdAt` (an upload, or the new version of a replaced one), else `indexedAt`. A date in the name is
+  noon UTC of that day, so it is shown as the same day in Rome. The catalog entry carries it in milliseconds
+  (`date`); the model gets it as `date: 'YYYY-MM-DD'` in Rome time (absent when there is none), and so does an
+  `offer_files` card (`documentDate`).
+- The model then hands the files over with `offer_files` (several candidates, or a listing for which it already
+  holds the ids, `reason: "listing"`) or `share_file` (one clear match). Both validate against the whole catalog. A
+  listing ("che moduli ci sono per il mutuo?", "le ultime 20 comunicazioni") is not handed over: `search_archive`
+  with `list_title` shows it itself (see "Listings" below).
+- Activity rows, in plain Italian: "Cerco nell'archivio", then "N file trovati" / "Nessun file trovato".
+
+### Listings: how many files, and what to write under them
+
+A listing is the operator asking what files exist (a category, a kind of file, "le ultime N"). One call of
+`search_archive` with `list_title` does all of it: the tool shows the card itself (`showListingCard`, the same card
+`offer_files` shows with `reason: "listing"`) and tells the model it is on screen. The rules the model gets are split in
+two, in `chat/systemPrompt.js`, present whenever there is any indexed document:
+
+- **Fixed** (`listingRules`, not editable, like `FILE_SHARING_RULES`): the contract with the tool. Do not compose the
+  list by hand; call `search_archive` once with `category`, `sort: "recent"` for the latest ones, `limit` and
+  `list_title`; the app shows the list, the model does not call `offer_files` and does not write the files in the text;
+  never more than 50 (the model shows 50 and says so); `archive` files are only delivered. It also states the default
+  number (below), because `search_archive` applies it when `limit` is missing.
+- **Editable** (`listingInstructions`): the behaviour, appended right after the fixed rules under "Come presentare gli
+  elenchi di file:". The default text is what the rules used to say: the operator's number ("le ultime 20
+  comunicazioni") or the admin's ("per le comunicazioni mostra le ultime 15") is used as `limit`, up to 50; if they
+  differ the operator's wins; under the list at most one short line, saying how many there are in all when more than
+  shown and inviting to ask for more (up to 50) or to narrow by words or category. The tool's note to the model gives
+  only the counts (`total`, `shown`, "N of M matching files are shown") and points to these instructions: the wording
+  under the card is not in the tool.
+
+| Setting (Configurazione → Modello IA → Uso dei documenti → "Elenchi di file") | Default                     | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listingDefaultFiles` (slider 1–50)                                           | 6 (`DEFAULT_LISTING_FILES`) | files a listing shows when neither the operator nor the instructions give a number. Used in the system prompt, as the `limit` default of `search_archive` with a `list_title`, and in the sizes `offer_files` and the clarification rules name ("di norma da 1 a N"). Clamped by `listingDefaultFilesOf` (`documents/listingLimits.js`) wherever it is read and by `withDefaults` in `settingsStore.js`; the 50 cap is not a setting. The "Documenti senza AI" lists keep their own `limit` |
+| `listingInstructions` (text, "Ripristina testo")                              | the wording above           | the editable behaviour; empty or blank = the default (`DEFAULT_SETTINGS.listingInstructions`); "Riporta tutto com'era di serie" resets both                                                                                                                                                                                                                                                                                                                                                 |
+
+Both are read in the browser (`chat/agent.js` passes them to `buildSystemInstruction`, `searchArchiveTool`,
+`offerFilesTool` and the tool context); the server never reads them. The cap is enforced by the code, not by the model:
+`offer_files` shows 50 at most and tells the model if it cut the list (`capped`), the history store keeps the same 50
+(`MAX_CHOICE_FILES`, compared with the browser's cap in `history-store.test.mjs`). The card (`FileChoiceCard.jsx`) is
+the grid of thumbnails up to 8 files and, past that, a compact list (icon, name, date) in a box that scrolls
+(`max-h-[22rem]`), with the count in the header; a listing also shows each file's date. A row does not look the file up
+(fifty reads for a list mostly scrolled past): picking one gives the usual shared-file card.
+
 ### `share_file` — hand over a file
 
-- For "mi dai il logo di WeUnit": the model finds the file in the catalog by name, description and index card
-  and calls `share_file` with its id; the operator gets a card with the image (or the file name) and a
-  **Scarica** button. Any archive document works, not only images. Only ids from the catalog are accepted;
+- For "mi dai il logo di WeUnit": the model finds the file in the catalog (or, for an archive file, with
+  `search_archive`) by name, description and index card and calls `share_file` with its id; the operator gets a card with the image (or the file name) and a
+  **Scarica** button. Any archive document works, not only images, and archive-only ones too. Only ids from the
+  catalog are accepted;
   when several match the model uses `offer_files` instead of stacking cards (several `share_file` only if the
   operator asks for all of them, at most 4). `share_file` is called directly only when the request clearly names
   the file; an approximate match goes through `offer_files` with `no_exact_match`.
@@ -439,10 +586,12 @@ può aprire documenti o interrogare il database" (default 6 giri).
 When a request is ambiguous the assistant shows clickable choices instead of guessing or writing a wall of
 text. Both tools end the model's turn: it writes at most one short sentence and waits.
 
-- **`offer_files`** `{ question, ids[1–6], reason? }` — `reason` is `ambiguous` (default) or `no_exact_match`
-  (the header then reads "Non ho trovato esattamente quello che cerchi. Forse intendevi:"). A single id is a
-  "did you mean this?": it is allowed only as `no_exact_match`, and with `ambiguous` the handler turns it into
-  `no_exact_match`. The model uses it whenever the request only approximately matches a file (a typo, a partial
+- **`offer_files`** `{ question, ids[1–6, up to 50 for a listing], reason? }` — `reason` is `ambiguous` (default), `no_exact_match`
+  (the header then reads "Non ho trovato esattamente quello che cerchi. Forse intendevi:") or `listing`: the
+  operator asked what files exist ("che moduli ci sono per il mutuo?"), so `question` is the title of the list
+  ("Moduli per il mutuo", "File disponibili" when empty) and the card has no "Nessuno di questi". A single id is
+  a "did you mean this?": it is allowed as `no_exact_match` or `listing` (a category can hold one file), and
+  with `ambiguous` the handler turns it into `no_exact_match`. The model uses it whenever the request only approximately matches a file (a typo, a partial
   name, a guessed abbreviation) instead of silently correcting it and calling `share_file`. Ids not in the
   catalog are dropped; with none left the model gets an error. `FileChoiceCard.jsx` shows the thumbnails
   (`PreviewImage`, a file icon for non-images); picking one is played out by the app as a normal exchange
@@ -450,7 +599,10 @@ text. Both tools end the model's turn: it writes at most one short sentence and 
   "Ho scelto <nome file>", then the usual `SharedFileCard` and "Ecco il file." — while the other thumbnails stay
   in view, dimmed. `useConversation.pickFile` stores that exchange like any turn (`recordQuestion` for the pick,
   `recordTurn` for the card and the line), so it comes back in order after a reload and the model sees it in its
-  history. "Nessuno di questi" sends that text as a normal message.
+  history. "Nessuno di questi" sends that text as a normal message. A reply shows at most one picker: the model is told
+  to call `offer_files` once, with all the files, and if it calls it again the later card replaces the earlier one
+  (the end payload carries a constant `replaceKey`, handled in `useConversation` like a redrawn chart: the earlier
+  card leaves the chat and is never stored; the key itself is not stored either).
 - **`ask_options`** `{ question, options[2–5], allow_other? }` — each option is a full answer the operator would
   type. `ChoiceCard.jsx` (same look as `OptionsCard`) sends the clicked option's text as the next user message
   through the normal send path. "Altro…" (unless `allow_other` is false) only focuses the message box.
@@ -462,7 +614,7 @@ text. Both tools end the model's turn: it writes at most one short sentence and 
   `storableActivity`, so a restored conversation shows the cards again. The model sees a picked answer as the
   user's next message, and a picked file as the "Ho scelto …" / "Ecco il file." pair.
 - The contract (when to ask, one question at most, never when the answer is the same) is fixed in
-  `systemPrompt.js` (`CLARIFICATION_RULES`, `FILE_CLARIFICATION_RULES`). The admin sets, in Configurazione →
+  `systemPrompt.js` (`CLARIFICATION_RULES`, `fileClarificationRules`). The admin sets, in Configurazione →
   Modello IA → "Domande di chiarimento", how often to ask (`clarificationFrequency`: rare / when_needed /
   often) and the ambiguities typical of the company (`clarificationInstructions`); both are appended after
   the fixed rules.
@@ -530,7 +682,8 @@ edits, switches on or off and deletes commands. "Erogato" is just one of them, s
   `erogato luglio 2026`) still goes to the model. The message is matched against **all the commands that are
   on** (`commandFor` in `features/chat/commands/matchCommand.js`). Two commands cannot share a trigger: the
   panel leaves out a word another command has (and says whose it is) and flags any clash that is already
-  there; a list that has one still behaves the same every time, the first command of the list runs.
+  there; a list that has one still behaves the same every time, the first command of the list runs. The same goes
+  across the two kinds: a word of a list of documents without AI (below) is refused here too.
 - **Formats** (`features/chat/commands/formats.js`, matching `COMMAND_FORMATS` in
   `functions/src/db/commandFormats.js`: keep the two in step, `chat-commands.test.mjs` checks it). A format is
   how the rows become the answer. Browser side: a label, a summary for the panel, `hasDefaultSql` and
@@ -564,7 +717,8 @@ edits, switches on or off and deletes commands. "Erogato" is just one of them, s
 - **Shortcuts.** A shortcut's `command` is a command id (the editor's "Cosa fa" lists the configured commands
   by name; the server only checks the id's shape, `[A-Za-z0-9_-]{1,64}`, since it cannot know the commands). In
   the chat it shows the command's first trigger as the question; if the command is off, incomplete or deleted,
-  that text goes to the model as for any shortcut.
+  that text goes to the model as for any shortcut. The same field can hold the id of a list of documents without AI
+  (see below): the pickers list both ("Comando: …", "Elenco: …", `shortcuts/noAiTargets.js`).
 - **Migration.** Settings saved when there was one command hold it in `erogatoCommand`. Until the panel is saved
   (which writes the array), both readers (`normalizeCommands` in the browser, `commandsFromSettings` on the
   server) turn it into one command: `id: 'erogato'`, name «Erogato», `format: 'erogato'`, its connection,
@@ -573,6 +727,54 @@ edits, switches on or off and deletes commands. "Erogato" is just one of them, s
   does not write it back, and it is left in the document, unused.
 - **"Prova ora"** (per command) runs the SAVED command as the signed-in admin and shows the row count and time, or
   the reason (missing columns, truncation, disabled tables…).
+
+## Documents without AI
+
+The same idea for files: "comunicazioni", "moduli mutuo" always mean the same list, so it should appear in a moment,
+with no model call and no tokens. An admin defines **lists of documents without AI** in Configurazione → Documenti →
+**Documenti senza AI** (`settings.noAiDocumentLists`, an array; shape and defaults in
+`features/chat/documentLists/documentListSettings.js`). Unlike the rest of the Documents tab (saved as it goes) this
+section is part of the shared settings object, so it has the panel's "Salva" bar.
+
+- **A list**: `id` (generated, always `list-…`; shortcuts point to it like they point to a command), `name`, `enabled`,
+  `triggers`, `title` (the card's heading; empty = the name), `intro` (optional line written under the card; empty =
+  "Ecco i file (N)."), `emptyMessage` (empty = a default naming the list) and the selection, `selection` `rule` or
+  `fixed`:
+  - **rule**: `categories` (0..n names of `documentCategories`; a document qualifies with **any** of them, none = every
+    document), `nameContains` (text the file name must contain, compared folded), `sort` `recent` (by the document's
+    date, undated last) or `name` (numbers read as numbers), `limit` 1–50 (default 6). A rule that names categories
+    none of which is still in the list matches nothing (the panel strikes them out), instead of turning "the
+    communications" into "every document".
+  - **fixed**: `documentIds`, chosen by hand with a picker (search over the indexed documents) and ordered with
+    up / down, at most 50; an id that is gone (deleted, or no longer indexed) is skipped without a word.
+
+- **Which documents.** Studied and archive-only documents are both eligible: the selection works on the chat catalog
+  (`getChatCatalog`), which has them all. A list can be switched on only if it can show something (a fixed one needs
+  a document).
+- **When it shows.** The typed message is exactly one of the list's triggers (the same `normalizeTrigger` rules as a
+  command: trimmed, lowercase, single spaces, no trailing punctuation), or a shortcut names the list's id
+  (`documentListFor` in `matchDocumentList.js`). Anything longer goes to the model.
+- **Trigger conflicts.** A word may belong to one list or command only. Both panels check against both kinds
+  (`claimTriggers` / `triggerCollisions` over commands + lists): the Documenti panel refuses a word another list or a
+  command has, the Database panel refuses a word a list has, and a clash already in the settings is flagged. If one
+  still reaches the chat, **the command runs**: `useConversation.send` looks for a command first, then a list, then
+  the model. Commands go first because the panels make conflicts impossible anyway and a command is the more
+  expensive of the two to run by mistake (a query on the database).
+- **Flow.** `useConversation.send` calls `streamDocumentListReply` instead of `streamAgentReply` or
+  `streamCommandReply` (same callbacks): `getChatCatalog()` (cached a minute), `selectDocuments`, then a `file_choice`
+  activity with `reason: 'listing'` — the usual `FileChoiceCard`, so picking a file gives the shared-file card with
+  its download button — and a normal assistant line (the intro, or "Ecco i file (N)."), so later model turns see
+  the exchange. Nothing matches: no card, only `emptyMessage`. The catalog cannot be read: a sentence and the
+  turn is recorded with `error` and `errorDetail`; it never falls back to the model.
+- **History.** The reply is stored with `model: 'elenco'` (not `comando`: the Storico says "elenco di documenti
+  «Ultime comunicazioni», senza AI" — `documentListReplyLabel`), `command: <the list's name that day>` (the field a
+  command's name uses; the server keeps it for either marker), zero usage and the duration. The card is stored like an
+  `offer_files` one (ids, names, day) and comes back after a reload.
+- **Shortcuts.** A shortcut's `command` field can hold a list id; "Cosa fa" lists "Elenco: …" next to the commands. In the
+  chat it writes the list's first trigger (or its name) as the question; a list that is off, incomplete or deleted
+  sends that text to the model as for any shortcut. The server only checks the id's shape.
+- **Not done**: renaming a category in Documenti → Categorie does not rewrite the lists' rules (the old name shows struck
+  out in the list's editor until it is replaced).
 
 ## Charts in the chat
 

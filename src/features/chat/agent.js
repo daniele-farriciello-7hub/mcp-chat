@@ -15,7 +15,10 @@
  * Besides talking, the assistant can open indexed documents (tools/readDocument.js), hand the operator
  * a file from the archive with a download button (tools/shareFile.js), query an enabled database
  * connection (tools/queryDatabase.js), and offer a CSV download of a table it put together from any
- * of the above (tools/exportExcel.js). When a request is ambiguous it shows clickable choices instead
+ * of the above (tools/exportExcel.js). The documents an admin set to "solo archivio" are not read by the
+ * assistant and not in its prompt: it finds them with tools/searchArchive.js and hands them over with the
+ * same share_file / offer_files; the same tool builds every listing (the latest N, a category), studied
+ * documents included. When a request is ambiguous it shows clickable choices instead
  * of guessing: files to pick from (tools/offerFiles.js) or answers to pick from (tools/askOptions.js).
  * It cannot yet read or write customers and applications: the instructions make it say so instead of
  * promising.
@@ -24,6 +27,8 @@ import { ThinkingLevel } from 'firebase/ai';
 import { getModel } from '@/shared/firebase/ai';
 import { isRateLimitError, isTransientError, withRetry } from '@/shared/retry';
 import { getChatCatalog } from '@/features/documents/chatCatalog';
+import { splitByMode } from '@/features/documents/archiveMode';
+import { listingDefaultFilesOf } from '@/features/documents/listingLimits';
 import { getChatSchema } from '@/features/database/chatSchema';
 import { DEFAULT_SETTINGS } from '@/features/settings/defaultSettings';
 import { fallbackModelFor } from '@/features/settings/models';
@@ -32,7 +37,8 @@ import { describeErrorDetail, describeModelError } from './errors';
 import { buildSystemInstruction, toModelHistory } from './systemPrompt';
 import { READ_DOCUMENT_TOOL } from './tools/readDocument';
 import { SHARE_FILE_TOOL } from './tools/shareFile';
-import { OFFER_FILES_TOOL, OFFER_FILES_TOOL_NAME } from './tools/offerFiles';
+import { OFFER_FILES_TOOL_NAME, offerFilesTool } from './tools/offerFiles';
+import { searchArchiveTool } from './tools/searchArchive';
 import { ASK_OPTIONS_TOOL, ASK_OPTIONS_TOOL_NAME } from './tools/askOptions';
 import { QUERY_DATABASE_TOOL, QUERY_DATABASE_TOOL_NAME } from './tools/queryDatabase';
 import { DESCRIBE_TABLE_TOOL, DESCRIBE_TABLE_TOOL_NAME } from './tools/describeTable';
@@ -113,13 +119,23 @@ export async function streamAgentReply({
     // export_excel rides along whenever there's at least one other data source to export from —
     // pointless (and not offered) on its own, since it never fetches anything itself.
     const hasDataSource = catalog.length > 0 || schema.length > 0;
+    // `catalog` holds every indexed document. Only the studied ones can be read; every one can be handed
+    // over. search_archive searches all of them, so it is there whenever there is any document: the
+    // archive-only ones are found only with it (they are not in the system prompt), and every listing ("le
+    // ultime 20 comunicazioni") is built with it, studied documents included
+    const { studied } = splitByMode(catalog);
+    // how many files a list shows when nobody asks for a number: the admin's, 1 to 50 (Modello IA → Uso dei documenti)
+    const listingDefaultFiles = listingDefaultFilesOf(settings.listingDefaultFiles);
     const toolDeclarations = [
+      ...(studied.length ? READ_DOCUMENT_TOOL.functionDeclarations : []),
       ...(catalog.length
         ? [
-            ...READ_DOCUMENT_TOOL.functionDeclarations,
             ...SHARE_FILE_TOOL.functionDeclarations,
-            ...OFFER_FILES_TOOL.functionDeclarations
+            ...offerFilesTool(listingDefaultFiles).functionDeclarations
           ]
+        : []),
+      ...(catalog.length
+        ? searchArchiveTool(settings.documentCategories, listingDefaultFiles).functionDeclarations
         : []),
       ...(schema.length
         ? [
@@ -150,6 +166,9 @@ export async function streamAgentReply({
           catalog,
           documentSelection: settings.documentSelectionInstructions,
           documentSelectionAttachments: settings.documentSelectionAttachments,
+          documentCategories: settings.documentCategories,
+          listingDefaultFiles,
+          listingInstructions: settings.listingInstructions,
           schema,
           databaseInstructions: settings.databaseInstructions,
           databaseSelection: settings.databaseSelectionInstructions,
@@ -245,6 +264,8 @@ export async function streamAgentReply({
     const maxRounds = Math.max(1, settings.maxToolRounds || DEFAULT_SETTINGS.maxToolRounds);
     let outOfRounds = false;
     let choiceShown = false;
+    // a list that search_archive showed itself (`list_title`): its card is on screen, but nothing waits for a pick
+    let listShown = false;
     let message = text;
     for (let round = 0; round < maxRounds; round++) {
       let response = await streamRound(message);
@@ -275,6 +296,8 @@ export async function streamAgentReply({
       if (!calls?.length) break;
       message = await runToolCalls(calls, {
         catalog,
+        categories: settings.documentCategories,
+        listingDefaultFiles,
         schema,
         round,
         isAdmin,
@@ -287,6 +310,7 @@ export async function streamAgentReply({
       choiceShown ||= message.some(
         part => CLARIFICATION_TOOL_NAMES.has(part.functionResponse.name) && part.functionResponse.response?.ok
       );
+      listShown ||= message.some(part => part.functionResponse.response?.listed === true);
 
       // last round: the documents just read would go in the bin, so spend one more call asking for
       // the answer with what is on the table instead of throwing the work away
@@ -302,9 +326,11 @@ export async function streamAgentReply({
       emit(
         choiceShown
           ? 'Scegli una delle opzioni qui sopra.'
-          : outOfRounds
-            ? 'Ho provato ad aprire documenti o interrogare il database ma non sono arrivato a una risposta. Prova a chiedermi una cosa per volta.'
-            : 'Non riesco a rispondere a questo. Prova a riformularlo.'
+          : listShown
+            ? 'Ecco l’elenco qui sopra.'
+            : outOfRounds
+              ? 'Ho provato ad aprire documenti o interrogare il database ma non sono arrivato a una risposta. Prova a chiedermi una cosa per volta.'
+              : 'Non riesco a rispondere a questo. Prova a riformularlo.'
       );
     }
   } catch (error) {

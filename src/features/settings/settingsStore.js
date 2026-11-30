@@ -8,6 +8,9 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '@/shared/firebase/app';
 import { FIRESTORE_ROOT } from '@/shared/firebase/paths';
 import { normalizeCommands } from '@/features/chat/commands/commandSettings';
+import { normalizeDocumentLists } from '@/features/chat/documentLists/documentListSettings';
+import { normalizeCategoryList } from '@/features/documents/categories';
+import { listingDefaultFilesOf } from '@/features/documents/listingLimits';
 import { DEFAULT_SETTINGS } from './defaultSettings';
 
 const settingsDoc = () => doc(db, ...FIRESTORE_ROOT, 'config', 'settings');
@@ -38,12 +41,21 @@ function withDefaults(stored) {
   const settings = {
     ...DEFAULT_SETTINGS,
     ...stored,
+    // a whole number from 1 to the cap of 50 (the factory 6 when missing or not a number); the text of the listing
+    // instructions is left as saved, empty meaning the default where it is used (chat/systemPrompt.js)
+    listingDefaultFiles: listingDefaultFilesOf(stored.listingDefaultFiles),
     historyLimit: { ...DEFAULT_SETTINGS.historyLimit, ...(stored.historyLimit || {}) },
     chartLimits: { ...DEFAULT_SETTINGS.chartLimits, ...(stored.chartLimits || {}) },
     // the list of commands without AI; settings saved with the old single `erogatoCommand` give one command
     noAiCommands: normalizeCommands(stored),
+    // the lists of documents without AI, cleaned the same way (a stored entry without a safe id is dropped)
+    noAiDocumentLists: normalizeDocumentLists(stored),
     // un array vuoto e' una scelta dell'admin: i default valgono solo se il campo non c'e' proprio
     shortcuts: Array.isArray(stored.shortcuts) ? stored.shortcuts : DEFAULT_SETTINGS.shortcuts,
+    // same for the document categories: an empty list is a choice, the seed list only when the field is missing
+    documentCategories: Array.isArray(stored.documentCategories)
+      ? normalizeCategoryList(stored.documentCategories)
+      : DEFAULT_SETTINGS.documentCategories,
     ...attachmentFields
   };
   // the old field was converted above: it does not travel on, so a save never writes it back

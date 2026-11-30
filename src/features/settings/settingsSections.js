@@ -32,7 +32,8 @@ export const SETTINGS_TABS = [
       {
         id: 'documenti',
         name: 'Uso dei documenti',
-        description: 'Come si scrive la scheda di un documento e come l’assistente sceglie quale aprire.'
+        description:
+          'Come si scrive la scheda di un documento, come l’assistente sceglie quale aprire e come presenta gli elenchi di file.'
       },
       {
         id: 'risposte',
@@ -89,6 +90,17 @@ export const SETTINGS_TABS = [
         id: 'drive',
         name: 'Drive',
         description: 'Cartelle e PDF di Google Drive tenuti allineati con l’archivio.'
+      },
+      {
+        id: 'categorie',
+        name: 'Categorie',
+        description:
+          'L’elenco da cui Gemini sceglie le categorie dei documenti, e come assegnarle a quelli che non ne hanno.'
+      },
+      {
+        id: 'senza-ai',
+        name: 'Documenti senza AI',
+        description: 'Elenchi di file che compaiono subito, a parole fisse, senza passare dal modello.'
       }
     ]
   },

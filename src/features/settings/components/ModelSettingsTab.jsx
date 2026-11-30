@@ -6,7 +6,8 @@ import Slider from '@/shared/ui/Slider';
 import Switch from '@/shared/ui/Switch';
 import { HELP_TEXT_CLASS, INPUT_CLASS } from '@/shared/ui/formStyles';
 import ModelPicker from './ModelPicker';
-import { CLARIFICATION_FREQUENCIES } from '@/features/settings/defaultSettings';
+import { CLARIFICATION_FREQUENCIES, DEFAULT_SETTINGS } from '@/features/settings/defaultSettings';
+import { MAX_LISTING_FILES, listingDefaultFilesOf } from '@/features/documents/listingLimits';
 import { CHART_LIMIT_BOUNDS, chartLimits } from '@/features/charts/chartData';
 import { inSubsection } from '@/features/settings/settingsSections';
 
@@ -14,7 +15,7 @@ const creativityLabel = t => (t <= 0.3 ? 'Prevedibile' : t <= 0.6 ? 'Equilibrata
 
 /**
  * Instructions come first: they are the only field people iterate on. `subsection` (settingsSections.js) says which group the
- * sidebar chose: istruzioni · modelli · documenti (indexing and choosing documents) · risposte · grafici · memoria
+ * sidebar chose: istruzioni · modelli · documenti (indexing, choosing documents and lists of files) · risposte · grafici · memoria
  * (conversation memory and the AI notice). None = all of them, in this order.
  */
 export default function ModelSettingsTab({ settings, onChange, subsection }) {
@@ -22,6 +23,7 @@ export default function ModelSettingsTab({ settings, onChange, subsection }) {
   const limits = chartLimits(settings.chartLimits);
   const setLimit = (key, value) => onChange('chartLimits', { ...limits, [key]: value });
   const shows = id => inSubsection(subsection, id);
+  const listingFiles = listingDefaultFilesOf(settings.listingDefaultFiles);
   return (
     <div className="flex flex-col gap-6">
       {shows('istruzioni') && (
@@ -106,6 +108,52 @@ export default function ModelSettingsTab({ settings, onChange, subsection }) {
               Il nome dello strumento è <code>read_document</code>: se lo togli dal testo, il modello può
               ancora aprirli, ma glielo stai ricordando in meno.
             </p>
+          </Section>
+
+          <Section
+            title="Elenchi di file"
+            description="Quando l’operatore chiede quali file ci sono (“che moduli ci sono per il mutuo?”, “le ultime 20 comunicazioni”) l’assistente mostra un elenco con un pulsante per scaricare ogni file. Qui decidi quanti ne mostra e cosa scrive sotto l’elenco."
+          >
+            <Slider
+              label="Quanti file mostra se nessuno dice un numero"
+              reading={listingFiles === 1 ? '1 file' : `${listingFiles} file`}
+              min={1}
+              max={MAX_LISTING_FILES}
+              step={1}
+              value={listingFiles}
+              rangeLabels={['1', `${MAX_LISTING_FILES}`]}
+              onChange={value => onChange('listingDefaultFiles', value)}
+            />
+            <p className={`${HELP_TEXT_CLASS} -mt-1.5`}>
+              Vale quando né l’operatore né le istruzioni indicano un numero (di serie{' '}
+              {DEFAULT_SETTINGS.listingDefaultFiles}). Se l’operatore chiede “gli ultimi 20” vale il suo, fino
+              a {MAX_LISTING_FILES}: di più non se ne mostrano mai. Non cambia gli elenchi di «Documenti senza
+              AI», che hanno ognuno il proprio numero.
+            </p>
+            <MarkdownTextarea
+              rows={6}
+              value={settings.listingInstructions}
+              onChange={e => onChange('listingInstructions', e.target.value)}
+              ariaLabel="Come presenta gli elenchi di file"
+            />
+            <div className="flex items-start justify-between gap-3">
+              <p className={HELP_TEXT_CLASS}>
+                Come si comporta l’assistente con gli elenchi: quale numero vale se operatore e istruzioni non
+                coincidono, cosa scrive sotto l’elenco (per esempio quanti file ci sono in tutto). Lasciato
+                vuoto vale il testo predefinito. Le regole tecniche restano fisse e non si cambiano da qui:
+                una sola chiamata a <code>search_archive</code> con il titolo dell’elenco, l’elenco lo mostra
+                l’app e l’assistente non lo ripete a parole, il massimo di {MAX_LISTING_FILES} file, i file di
+                solo archivio che si consegnano soltanto.
+              </p>
+              <button
+                type="button"
+                disabled={settings.listingInstructions === DEFAULT_SETTINGS.listingInstructions}
+                onClick={() => onChange('listingInstructions', DEFAULT_SETTINGS.listingInstructions)}
+                className="shrink-0 rounded-lg px-2 py-1 text-fs-11 font-semibold text-brand-600 transition hover:bg-brand-50 disabled:cursor-default disabled:text-slate-soft disabled:hover:bg-transparent"
+              >
+                Ripristina testo
+              </button>
+            </div>
           </Section>
         </>
       )}
