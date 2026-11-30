@@ -16,7 +16,8 @@
  * "Documenti senza AI" is a sixth, reached only from the sidebar (its subsection): lists of documents that the chat shows
  * without the model (features/chat/documentLists). Unlike everything else on this tab they are part of the shared settings
  * object, saved with the panel's "Salva" bar, so they come in as `documentLists` / `onDocumentListsChange` and the commands
- * without AI as `commands` (a word may not belong to both).
+ * without AI as `commands` (a word may not belong to both). It shows only its own section: none of the archive's header
+ * (upload, counters), upload progress or indexing progress.
  *
  * The five views (da indicizzare, con errore, indicizzati, Drive, categorie) are the subsections of this tab in the standalone page's
  * sidebar: it passes `view` and `onViewChange`, the strip of views is not drawn (the sidebar is it) and the counters above
@@ -160,37 +161,44 @@ export default function DocumentsTab({
     setView('indexed');
   };
 
+  // "Documenti senza AI" is about the chat's lists, not the archive: no upload card, upload progress or indexing progress there
+  // (the load error below stays, the lists' picker and preview read the catalog)
+  const showsArchive = view !== 'noai';
   const showsSelectableList = view === 'pending' || view === 'failed';
   const filtersActive = Boolean(nameFilter) || modeFilter !== 'all' || activeCategoryFilter !== 'all';
 
   return (
     <div ref={rootRef} className="flex flex-col gap-3">
-      <ArchiveHeader
-        totals={catalog.totals}
-        activeView={view}
-        onSelectView={setView}
-        onUpload={uploads.upload}
-        uploading={uploads.summary.running}
-        uploadMode={uploadMode}
-        onUploadModeChange={setUploadMode}
-      />
+      {showsArchive && (
+        <>
+          <ArchiveHeader
+            totals={catalog.totals}
+            activeView={view}
+            onSelectView={setView}
+            onUpload={uploads.upload}
+            uploading={uploads.summary.running}
+            uploadMode={uploadMode}
+            onUploadModeChange={setUploadMode}
+          />
 
-      <UploadProgressPanel
-        key={uploads.summary.batchId}
-        uploads={uploads.uploads}
-        summary={uploads.summary}
-        missingDescriptions={withoutDescription.length}
-        onReplace={uploads.replaceExisting}
-        onReplaceAll={uploads.replaceAllExisting}
-        onIndexUploaded={indexUploaded}
-        onShowMissingDescriptions={showMissingDescriptions}
-        onDismiss={uploads.dismiss}
-      />
+          <UploadProgressPanel
+            key={uploads.summary.batchId}
+            uploads={uploads.uploads}
+            summary={uploads.summary}
+            missingDescriptions={withoutDescription.length}
+            onReplace={uploads.replaceExisting}
+            onReplaceAll={uploads.replaceAllExisting}
+            onIndexUploaded={indexUploaded}
+            onShowMissingDescriptions={showMissingDescriptions}
+            onDismiss={uploads.dismiss}
+          />
 
-      {queue && (
-        <div className="rounded-xl border border-line">
-          <IndexingProgress queue={queue} />
-        </div>
+          {queue && (
+            <div className="rounded-xl border border-line">
+              <IndexingProgress queue={queue} />
+            </div>
+          )}
+        </>
       )}
 
       {catalog.loadError && (
