@@ -72,8 +72,18 @@ const { TARGET_KIND, isTargetOn, noAiTargets, targetLabel } = await import(
   src('features/shortcuts/noAiTargets.js')
 );
 const { shortcutSummary, shortcutText } = await import(src('features/shortcuts/personalShortcuts.js'));
-const { DEFAULT_TILE_DESCRIPTION, TILE_LIMITS, newTileForList, tilesPointingTo, withoutTilesPointingTo } =
-  await import(src('features/shortcuts/listTiles.js'));
+const {
+  DEFAULT_TILE_DESCRIPTION,
+  TILE_LIMITS,
+  linkNewTileToList,
+  linkTileToList,
+  newTileForList,
+  replacedNote,
+  tileOptions,
+  tilesPointingTo,
+  unlinkTilesFromList,
+  withoutTilesPointingTo
+} = await import(src('features/shortcuts/listTiles.js'));
 
 beforeEach(reset);
 
@@ -909,4 +919,187 @@ test('deleting a list with its tiles leaves the other tiles as they were, in ord
   assert.deepEqual(withoutTilesPointingTo(mine, keep), keep);
   assert.equal(shortcuts.length, 4);
   assert.deepEqual(withoutTilesPointingTo(mine, undefined), []);
+});
+
+// ── linking a list to a tile from the list's own editor ─────────────────────
+
+const erogato = { id: 'cmd-erogato', name: 'Erogato', kind: TARGET_KIND.command, enabled: true };
+const otherList = { id: 'list-other', name: 'Modulistica', kind: TARGET_KIND.documents, enabled: true };
+
+test('every tile is a choice for the list, and says what it does now when choosing it would replace that', () => {
+  const mine = list({ triggers: ['comunicazioni'] });
+  const shortcuts = [
+    plainTile({ title: 'Domanda' }),
+    plainTile({ title: 'Comunicazioni', command: 'list-comunic' }),
+    plainTile({ title: 'Erogato', command: 'cmd-erogato' }),
+    plainTile({ title: 'Moduli', command: 'list-other' }),
+    plainTile({ title: 'Vecchio', command: 'cmd-gone' }),
+    plainTile({ title: '   ' })
+  ];
+  const options = tileOptions(mine, shortcuts, [erogato, otherList]);
+  assert.deepEqual(
+    options.map(({ index, label }) => [index, label]),
+    [
+      [0, '«Domanda» (ora: domanda al modello)'],
+      [1, '«Comunicazioni»'],
+      [2, '«Erogato» (ora: comando Erogato)'],
+      [3, '«Moduli» (ora: elenco Modulistica)'],
+      [4, '«Vecchio» (ora: comando o elenco eliminato)'],
+      [5, '«senza titolo» (ora: domanda al modello)']
+    ]
+  );
+  assert.deepEqual(
+    options.map(option => option.now),
+    ['question', 'here', 'command', 'documents', 'gone', 'question']
+  );
+  // the commands and the lists are not known yet: what the tile runs is only "without AI"
+  assert.equal(tileOptions(mine, shortcuts, null)[2].label, '«Erogato» (ora: senza AI)');
+  // a tile that is not an object is no choice, and the others keep their places
+  assert.deepEqual(
+    tileOptions(mine, [null, plainTile({ title: 'B' }), 'x'], []).map(option => option.index),
+    [1]
+  );
+  assert.deepEqual(tileOptions(mine, undefined, []), []);
+});
+
+test('choosing a tile for a list says what it takes away from the tile, and nothing when it loses nothing', () => {
+  const mine = list();
+  const shortcuts = [
+    plainTile({ title: 'Domanda' }),
+    plainTile({ title: 'Comunicazioni', command: 'list-comunic' }),
+    plainTile({ title: 'Erogato', command: 'cmd-erogato' }),
+    plainTile({ title: 'Moduli', command: 'list-other' }),
+    plainTile({ title: 'Vecchio', command: 'cmd-gone' })
+  ];
+  const [question, here, command, documents, gone] = tileOptions(mine, shortcuts, [erogato, otherList]);
+  assert.equal(replacedNote(question), '');
+  assert.equal(replacedNote(here), '');
+  assert.equal(replacedNote(undefined), '');
+  assert.equal(
+    replacedNote(command),
+    'Il riquadro «Erogato» non esegue più il comando «Erogato»: ora mostra questo elenco.'
+  );
+  assert.equal(
+    replacedNote(documents),
+    'Il riquadro «Moduli» non mostra più l’elenco «Modulistica»: ora mostra questo.'
+  );
+  assert.match(replacedNote(gone), /«Vecchio» puntava a un comando o elenco eliminato/);
+  // not known yet what it ran: nothing to say
+  assert.equal(replacedNote(tileOptions(mine, shortcuts, null)[2]), '');
+});
+
+test('a tile chosen for a list runs it, keeps its question for later, and replaces what it ran', () => {
+  const mine = list({ triggers: ['comunicazioni'] });
+  const shortcuts = [plainTile({ title: 'A' }), plainTile({ title: 'Erogato', command: 'cmd-erogato' })];
+  const linked = linkTileToList(mine, shortcuts, 0);
+  assert.deepEqual(linked[0], plainTile({ title: 'A', command: 'list-comunic' }));
+  assert.equal(linked[1], shortcuts[1]);
+  assert.deepEqual(
+    tilesPointingTo(mine, linked).map(({ index }) => index),
+    [0]
+  );
+  // a tile that ran a command: the list takes its place, the question is still there
+  const replaced = linkTileToList(mine, shortcuts, 1);
+  assert.equal(replaced[1].command, 'list-comunic');
+  assert.equal(replaced[1].prompt, 'Ciao?');
+  assert.equal(replaced[0], shortcuts[0]);
+  // the tiles it was given are never changed
+  assert.equal(shortcuts[1].command, 'cmd-erogato');
+  assert.equal(shortcuts[0].command, undefined);
+  // the chat now runs the list from it
+  const targets = noAiTargets({ noAiDocumentLists: [mine] });
+  assert.equal(shortcutText(linked[0], targets), 'comunicazioni');
+});
+
+test('one tile is the tile of a list: choosing another takes the list away from the ones that had it', () => {
+  const mine = list({ triggers: ['comunicazioni'] });
+  const shortcuts = [
+    plainTile({ title: 'A', command: 'list-comunic' }),
+    plainTile({ title: 'B' }),
+    plainTile({ title: 'C', prompt: '', command: 'list-comunic' })
+  ];
+  const moved = linkTileToList(mine, shortcuts, 1);
+  assert.deepEqual(
+    tilesPointingTo(mine, moved).map(({ index }) => index),
+    [1]
+  );
+  // the tiles it left ask the model their question again; one that had none asks for the list's word
+  assert.deepEqual(moved[0], plainTile({ title: 'A', command: '' }));
+  assert.deepEqual(moved[2], plainTile({ title: 'C', command: '', prompt: 'comunicazioni' }));
+  // choosing the one it has already (among several): the others go, it stays
+  const kept = linkTileToList(mine, shortcuts, 2);
+  assert.deepEqual(
+    tilesPointingTo(mine, kept).map(({ index }) => index),
+    [2]
+  );
+  assert.equal(kept[2].prompt, '');
+  // not a tile, or not a list: nothing changes
+  assert.deepEqual(linkTileToList(mine, shortcuts, 7), shortcuts);
+  assert.deepEqual(linkTileToList(mine, [null, plainTile()], 0), [null, plainTile()]);
+  assert.deepEqual(linkTileToList({ name: 'Senza id' }, shortcuts, 1), shortcuts);
+  assert.deepEqual(linkTileToList(mine, undefined, 0), []);
+  assert.equal(shortcuts[0].command, 'list-comunic');
+});
+
+test('"Nessuno" sends every tile of the list back to its question, and none is left empty', () => {
+  const mine = list({ triggers: ['  ', 'comunicazioni'] });
+  const keep = plainTile({ title: 'Erogato', command: 'cmd-erogato' });
+  const shortcuts = [
+    plainTile({ title: 'A', prompt: 'Cosa c’è di nuovo?', command: 'list-comunic', uids: ['u1'] }),
+    keep,
+    plainTile({ title: 'B', prompt: '', command: 'list-comunic' }),
+    plainTile({ title: 'C', prompt: 'list-comunic', command: 'list-comunic' }),
+    plainTile({ title: 'D', prompt: '   ', command: 'list-comunic' })
+  ];
+  const freed = unlinkTilesFromList(mine, shortcuts);
+  assert.deepEqual(tilesPointingTo(mine, freed), []);
+  // its own question comes back, the rest of the tile is as it was
+  assert.deepEqual(freed[0], {
+    ...plainTile({ title: 'A', prompt: 'Cosa c’è di nuovo?', uids: ['u1'] }),
+    command: ''
+  });
+  assert.equal(freed[1], keep);
+  // a tile with no question (or only the id in its place) gets the list's first word
+  assert.equal(freed[2].prompt, 'comunicazioni');
+  assert.equal(freed[3].prompt, 'comunicazioni');
+  assert.equal(freed[4].prompt, 'comunicazioni');
+  // a list with no word: its name; and it is cut to what a shortcut keeps
+  const named = list({ name: 'Ultime comunicazioni' });
+  const bare = [plainTile({ prompt: '', command: 'list-comunic' })];
+  assert.equal(unlinkTilesFromList(named, bare)[0].prompt, 'Ultime comunicazioni');
+  assert.ok(unlinkTilesFromList(list({ name: 'x'.repeat(80) }), bare)[0].prompt.length <= TILE_LIMITS.prompt);
+  // the tiles keep their places, and the ones it was given are never changed
+  assert.equal(freed.length, shortcuts.length);
+  assert.equal(shortcuts[0].command, 'list-comunic');
+  assert.deepEqual(unlinkTilesFromList(mine, undefined), []);
+  assert.deepEqual(unlinkTilesFromList(undefined, shortcuts), shortcuts);
+  // with the tile asking the model again, the chat shows the question it had
+  assert.equal(shortcutText(freed[0], noAiTargets({ noAiDocumentLists: [mine] })), 'Cosa c’è di nuovo?');
+});
+
+test('linking a tile and unlinking it again gives the tile back as it was', () => {
+  const mine = list({ triggers: ['comunicazioni'] });
+  const shortcuts = [plainTile({ title: 'A', prompt: 'Cosa c’è di nuovo?' })];
+  const back = unlinkTilesFromList(mine, linkTileToList(mine, shortcuts, 0));
+  assert.deepEqual(back, [{ ...shortcuts[0], command: '' }]);
+  assert.equal(shortcutText(back[0], noAiTargets({ noAiDocumentLists: [mine] })), 'Cosa c’è di nuovo?');
+});
+
+test('"Nuovo riquadro" adds the list tile at the end, and takes the list away from the tiles that had it', () => {
+  const mine = list({ triggers: ['comunicazioni'] });
+  const shortcuts = [plainTile({ title: 'A' }), plainTile({ title: 'B', command: 'list-comunic' })];
+  const next = linkNewTileToList(mine, shortcuts);
+  assert.equal(next.length, 3);
+  assert.deepEqual(next[2], newTileForList(mine, []));
+  assert.deepEqual(next[1], plainTile({ title: 'B', command: '' }));
+  assert.deepEqual(
+    tilesPointingTo(mine, next).map(({ index }) => index),
+    [2]
+  );
+  // nothing had it: the tiles are as they were, with the new one after them
+  assert.deepEqual(linkNewTileToList(mine, [plainTile()]).slice(0, 1), [plainTile()]);
+  assert.deepEqual(linkNewTileToList(mine, undefined), [newTileForList(mine, [])]);
+  assert.deepEqual(linkNewTileToList({ name: 'Senza id' }, shortcuts), shortcuts);
+  assert.equal(shortcuts.length, 2);
+  assert.equal(shortcuts[1].command, 'list-comunic');
 });

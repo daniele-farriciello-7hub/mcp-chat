@@ -9,8 +9,9 @@
  * `commands` are the commands without AI: a word may not belong to a list and to a command, nor to two lists
  * (the Database panel checks the same against the lists). `documents` are the live documents of the archive
  * (Firestore), `categories` the admins' list. `shortcuts` are the welcome-screen tiles (`settings.shortcuts`, the same
- * shared settings object, so the same "Salva" saves them): a list shows the tile that points to it, adds one, and on
- * deletion may take it away (features/shortcuts/listTiles.js); `onOpenShortcut(index)` goes to that tile in Scorciatoie.
+ * shared settings object, so the same "Salva" saves them): a list is linked to one of them (or to a new one) from its
+ * editor, and on deletion may take it away (features/shortcuts/listTiles.js); `onOpenShortcut(index)` goes to a tile in
+ * Scorciatoie.
  */
 'use client';
 
@@ -23,7 +24,8 @@ import { createDocumentList } from '@/features/chat/documentLists/documentListSe
 import { catalogEntryOf } from '@/features/chat/documentLists/selectDocuments';
 import { byName } from '@/features/documents/documentDate';
 import { INDEXING_STATUS } from '@/features/documents/schema';
-import { newTileForList, tilesPointingTo, withoutTilesPointingTo } from '@/features/shortcuts/listTiles';
+import { withoutTilesPointingTo } from '@/features/shortcuts/listTiles';
+import { noAiTargets } from '@/features/shortcuts/noAiTargets';
 import NoAiDocumentListRow from './NoAiDocumentListRow';
 
 export default function NoAiDocumentListsSection({
@@ -51,6 +53,11 @@ export default function NoAiDocumentListsSection({
   // everything that answers an exact message without the model: the words must not repeat across all of it
   const owners = [...commands, ...lists];
   const collisions = triggerCollisions(owners);
+  // what a tile can run without the model, to say what a tile does now when the admin picks it
+  const targets = useMemo(
+    () => noAiTargets({ noAiCommands: commands, noAiDocumentLists: lists }),
+    [commands, lists]
+  );
 
   const add = () => {
     const list = createDocumentList(owners);
@@ -63,10 +70,6 @@ export default function NoAiDocumentListsSection({
     onChange(lists.filter(item => item.id !== list.id));
     if (withTiles) onShortcutsChange(withoutTilesPointingTo(list, shortcuts));
     setExpandedId(null);
-  };
-  const addTile = list => {
-    const tile = newTileForList(list, shortcuts);
-    if (tile) onShortcutsChange([...shortcuts, tile]);
   };
 
   return (
@@ -92,8 +95,9 @@ export default function NoAiDocumentListsSection({
             expanded={expandedId === list.id}
             onToggle={() => setExpandedId(expandedId === list.id ? null : list.id)}
             onChange={replace}
-            tiles={tilesPointingTo(list, shortcuts)}
-            onAddTile={() => addTile(list)}
+            shortcuts={shortcuts}
+            targets={targets}
+            onShortcutsChange={onShortcutsChange}
             onOpenTile={onOpenShortcut}
             onDelete={withTiles => remove(list, withTiles)}
           />

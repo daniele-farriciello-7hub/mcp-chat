@@ -5,13 +5,13 @@
  * heading in the chat), the words, and what the list shows, by a rule (categories, a word in the name, the order, how
  * many) or by hand (a picker over the indexed documents); the intro line and the "nothing found" message sit in a
  * closed "Altre opzioni". A preview says what it would show right now, with the documents as they are today. One line
- * says which welcome-screen tile shows the list (`tiles`, from `settings.shortcuts`: a link to it in Scorciatoie) or adds
- * one; deleting the list offers to take its tile away too.
+ * links the list to a welcome-screen tile (`settings.shortcuts`): a select of the existing tiles, "Nessuno" or a new
+ * tile, with a link to the tile in Scorciatoie; deleting the list offers to take its tile away too.
  */
 'use client';
 
-import { useMemo, useState } from 'react';
-import { ArrowUpRight, ChevronRight, CircleAlert, LayoutGrid, Trash2 } from 'lucide-react';
+import { useId, useMemo, useState } from 'react';
+import { ArrowUpRight, ChevronRight, CircleAlert, Trash2 } from 'lucide-react';
 import Button from '@/shared/ui/Button';
 import Field from '@/shared/ui/Field';
 import SegmentedControl from '@/shared/ui/SegmentedControl';
@@ -32,6 +32,14 @@ import { liveRuleCategories, selectDocuments } from '@/features/chat/documentLis
 import { formatDocumentDay, documentDay } from '@/features/documents/documentDate';
 import { COMPACT_LISTING_ABOVE, MAX_LISTING_FILES } from '@/features/documents/listingLimits';
 import { foldText } from '@/features/documents/textMatch';
+import {
+  linkNewTileToList,
+  linkTileToList,
+  replacedNote,
+  tileOptions,
+  tilesPointingTo,
+  unlinkTilesFromList
+} from '@/features/shortcuts/listTiles';
 import DocumentPicker from './DocumentPicker';
 
 const quoted = words => words.map(word => `«${word}»`).join(', ');
@@ -103,43 +111,96 @@ function DeleteList({ tiles, onDelete }) {
   );
 }
 
+const SELECT_CLASS =
+  'w-full min-w-0 rounded-xl border border-line bg-panel px-3 py-1.5 text-fs-12 text-ink outline-none transition focus:border-brand-300 focus:ring-2 focus:ring-brand-100 @md:w-72';
+const NO_TILE = 'none';
+const NEW_TILE = 'new';
+
 /**
- * The "Scorciatoia" line of the editor: the welcome-screen tile that shows this list (and a link to it in Scorciatoie →
- * Riquadri), or a button that adds one. `tiles` is `tilesPointingTo`; `on` says whether the chat would show the list now.
+ * The "Scorciatoia" line of the editor: the welcome-screen tile that shows this list, chosen from a select (the tiles
+ * by title, "Nessuno", or a new one) with a link to it in Scorciatoie → Riquadri. A list may be shown by more than one
+ * tile (the data allows it): the select shows the first and the others follow as links. Choosing replaces the tile
+ * (the others go back to their question), so the note under the select says what was taken away. `shortcuts` are the
+ * tiles, `targets` the commands and lists as one list (to say what a tile does now); `on` says whether the chat would
+ * show the list now; `onChange(shortcuts)` gets the tiles after the choice, `onOpen(index)` goes to a tile.
  */
-function ShortcutLine({ tiles, on, onAdd, onOpen }) {
+function ShortcutLine({ list, shortcuts, targets, on, onChange, onOpen }) {
+  const selectId = useId();
+  const [note, setNote] = useState(null); // { index, text }: said under the select while that tile is still the one
+  const tiles = tilesPointingTo(list, shortcuts);
+  const options = tileOptions(list, shortcuts, targets);
+  const [first, ...others] = tiles;
+
+  const choose = value => {
+    if (value === NO_TILE) {
+      onChange(unlinkTilesFromList(list, shortcuts));
+      setNote(null);
+      return;
+    }
+    const index = value === NEW_TILE ? shortcuts.length : Number(value);
+    const released = tiles.filter(tile => tile.index !== index);
+    const text = [
+      value === NEW_TILE ? '' : replacedNote(options.find(option => option.index === index)),
+      released.length > 0
+        ? `${quotedTitles(released)} non ${released.length === 1 ? 'mostra' : 'mostrano'} più questo elenco.`
+        : ''
+    ]
+      .filter(Boolean)
+      .join(' ');
+    onChange(
+      value === NEW_TILE ? linkNewTileToList(list, shortcuts) : linkTileToList(list, shortcuts, index)
+    );
+    setNote(text ? { index, text } : null);
+  };
+
   return (
     <div className="flex flex-col gap-1">
-      {tiles.length === 0 ? (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="text-fs-12 font-semibold text-ink">Scorciatoia</span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <label htmlFor={selectId} className="text-fs-12 font-semibold text-ink">
+          Scorciatoia
+        </label>
+        <select
+          id={selectId}
+          aria-label="Riquadro collegato"
+          value={first ? String(first.index) : NO_TILE}
+          onChange={e => choose(e.target.value)}
+          className={SELECT_CLASS}
+        >
+          <option value={NO_TILE}>Nessuno</option>
+          {options.map(option => (
+            <option key={option.index} value={String(option.index)}>
+              {option.label}
+            </option>
+          ))}
+          <option value={NEW_TILE}>Nuovo riquadro…</option>
+        </select>
+        {first && onOpen && (
           <button
             type="button"
-            onClick={onAdd}
-            className="flex items-center gap-1.5 text-fs-12 font-semibold text-brand-600 transition hover:underline"
+            onClick={() => onOpen(first.index)}
+            className="flex items-center gap-1 text-fs-12 font-semibold text-brand-600 transition hover:underline"
           >
-            <LayoutGrid size={13} /> Aggiungi un riquadro nella schermata iniziale
+            Apri il riquadro <ArrowUpRight size={13} />
           </button>
-        </div>
-      ) : (
-        tiles.map(({ index, shortcut }) => (
-          <div key={index} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="text-fs-12 font-semibold text-ink">Scorciatoia</span>
-            <span className="min-w-0 text-fs-12 text-slate-soft">
-              Riquadro «{(shortcut.title || '').trim() || 'senza titolo'}» nella schermata iniziale
-            </span>
-            {onOpen && (
-              <button
-                type="button"
-                onClick={() => onOpen(index)}
-                className="flex items-center gap-1 text-fs-12 font-semibold text-brand-600 transition hover:underline"
-              >
-                Apri il riquadro <ArrowUpRight size={13} />
-              </button>
-            )}
-          </div>
-        ))
-      )}
+        )}
+        {others.length > 0 && (
+          <span className="flex flex-wrap items-center gap-x-2 text-fs-12 text-slate-soft">
+            + {others.length} {others.length === 1 ? 'altro' : 'altri'}
+            {onOpen &&
+              others.map(({ index, shortcut }) => (
+                <button
+                  key={index}
+                  type="button"
+                  onClick={() => onOpen(index)}
+                  className="flex items-center gap-1 font-semibold text-brand-600 transition hover:underline"
+                >
+                  {quotedTitles([{ shortcut }])} <ArrowUpRight size={13} />
+                </button>
+              ))}
+          </span>
+        )}
+      </div>
+      {note && first?.index === note.index && <p className={HELP_TEXT_CLASS}>{note.text}</p>}
       {tiles.length > 0 && !on && (
         <p className={HELP_TEXT_CLASS}>
           L’elenco è spento: finché non lo attivi, toccare il riquadro fa la domanda al modello.
@@ -221,9 +282,10 @@ function MoreOptions({ list, set }) {
 /**
  * `others` is every other list and every command (anything with a `name` and `triggers`): the words of this list
  * may not belong to any of them. `collisions` is `triggerCollisions` over all of it. `entries` are the indexed
- * documents as catalog entries (`catalogEntryOf`), `categories` the admins' list. `tiles` are the welcome-screen tiles
- * that show this list (`tilesPointingTo`), `onAddTile` adds one, `onOpenTile(index)` opens one in Scorciatoie, and
- * `onDelete(withTiles)` says whether the tiles go with the list.
+ * documents as catalog entries (`catalogEntryOf`), `categories` the admins' list. `shortcuts` are the welcome-screen
+ * tiles (`settings.shortcuts`) and `targets` the commands and lists as one list (`noAiTargets`): the editor links the
+ * list to one of the tiles, or to a new one, through `onShortcutsChange(shortcuts)`; `onOpenTile(index)` opens a tile
+ * in Scorciatoie, and `onDelete(withTiles)` says whether the tiles that show the list go with it.
  */
 export default function NoAiDocumentListRow({
   list,
@@ -234,8 +296,9 @@ export default function NoAiDocumentListRow({
   expanded,
   onToggle,
   onChange,
-  tiles = [],
-  onAddTile,
+  shortcuts = [],
+  targets = [],
+  onShortcutsChange,
   onOpenTile,
   onDelete
 }) {
@@ -244,6 +307,7 @@ export default function NoAiDocumentListRow({
   const [rejected, setRejected] = useState([]); // words the last edit left out because another list or command has them
 
   const set = (key, value) => onChange({ ...list, [key]: value });
+  const tiles = tilesPointingTo(list, shortcuts);
   const incomplete = list.enabled && !isDocumentListOn(list);
   const clashes = collisions.filter(entry => entry.commandIds.includes(list.id));
   const nameOf = id => others.find(other => other.id === id)?.name || id;
@@ -375,7 +439,14 @@ export default function NoAiDocumentListRow({
             </p>
           ))}
 
-          <ShortcutLine tiles={tiles} on={isDocumentListOn(list)} onAdd={onAddTile} onOpen={onOpenTile} />
+          <ShortcutLine
+            list={list}
+            shortcuts={shortcuts}
+            targets={targets}
+            on={isDocumentListOn(list)}
+            onChange={onShortcutsChange}
+            onOpen={onOpenTile}
+          />
 
           <div className="flex flex-col gap-2.5 rounded-xl border border-line p-3">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
