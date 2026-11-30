@@ -35,7 +35,7 @@ mock.module(src('features/settings/settingsStore.js'), {
 const { documentDateMs, documentDay, formatDocumentDay, byRecent, byName, nameDateMs } = await import(
   src('features/documents/documentDate.js')
 );
-const { DEFAULT_LISTING_FILES, MAX_LISTING_FILES, clampListingLimit } = await import(
+const { DEFAULT_LISTING_FILES, MAX_LISTING_FILES, clampListingLimit, listingDefaultFilesOf } = await import(
   src('features/documents/listingLimits.js')
 );
 const {
@@ -255,6 +255,16 @@ test('a listing is six files unless a number is asked for, and never more than f
     assert.equal(clampListingLimit(bad), 6, String(bad));
   }
   assert.equal(clampListingLimit(undefined, 10), 10);
+});
+
+test('the admin’s default for a listing is a whole number from 1 to 50, the factory six when it is not a number', () => {
+  assert.equal(listingDefaultFilesOf(10), 10);
+  assert.equal(listingDefaultFilesOf('12'), 12);
+  assert.equal(listingDefaultFilesOf(1), 1);
+  assert.equal(listingDefaultFilesOf(80), 50);
+  for (const bad of [0, -3, NaN, 'molti', null, undefined, '']) {
+    assert.equal(listingDefaultFilesOf(bad), DEFAULT_LISTING_FILES, String(bad));
+  }
 });
 
 // ── a list in the settings ───────────────────────────────────────────────────

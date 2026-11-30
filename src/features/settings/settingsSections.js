@@ -32,7 +32,8 @@ export const SETTINGS_TABS = [
       {
         id: 'documenti',
         name: 'Uso dei documenti',
-        description: 'Come si scrive la scheda di un documento e come l’assistente sceglie quale aprire.'
+        description:
+          'Come si scrive la scheda di un documento, come l’assistente sceglie quale aprire e come presenta gli elenchi di file.'
       },
       {
         id: 'risposte',

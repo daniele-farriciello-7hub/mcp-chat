@@ -28,6 +28,7 @@ import { getModel } from '@/shared/firebase/ai';
 import { isRateLimitError, isTransientError, withRetry } from '@/shared/retry';
 import { getChatCatalog } from '@/features/documents/chatCatalog';
 import { splitByMode } from '@/features/documents/archiveMode';
+import { listingDefaultFilesOf } from '@/features/documents/listingLimits';
 import { getChatSchema } from '@/features/database/chatSchema';
 import { DEFAULT_SETTINGS } from '@/features/settings/defaultSettings';
 import { fallbackModelFor } from '@/features/settings/models';
@@ -36,7 +37,7 @@ import { describeErrorDetail, describeModelError } from './errors';
 import { buildSystemInstruction, toModelHistory } from './systemPrompt';
 import { READ_DOCUMENT_TOOL } from './tools/readDocument';
 import { SHARE_FILE_TOOL } from './tools/shareFile';
-import { OFFER_FILES_TOOL, OFFER_FILES_TOOL_NAME } from './tools/offerFiles';
+import { OFFER_FILES_TOOL_NAME, offerFilesTool } from './tools/offerFiles';
 import { searchArchiveTool } from './tools/searchArchive';
 import { ASK_OPTIONS_TOOL, ASK_OPTIONS_TOOL_NAME } from './tools/askOptions';
 import { QUERY_DATABASE_TOOL, QUERY_DATABASE_TOOL_NAME } from './tools/queryDatabase';
@@ -123,12 +124,19 @@ export async function streamAgentReply({
     // archive-only ones are found only with it (they are not in the system prompt), and every listing ("le
     // ultime 20 comunicazioni") is built with it, studied documents included
     const { studied } = splitByMode(catalog);
+    // how many files a list shows when nobody asks for a number: the admin's, 1 to 50 (Modello IA → Uso dei documenti)
+    const listingDefaultFiles = listingDefaultFilesOf(settings.listingDefaultFiles);
     const toolDeclarations = [
       ...(studied.length ? READ_DOCUMENT_TOOL.functionDeclarations : []),
       ...(catalog.length
-        ? [...SHARE_FILE_TOOL.functionDeclarations, ...OFFER_FILES_TOOL.functionDeclarations]
+        ? [
+            ...SHARE_FILE_TOOL.functionDeclarations,
+            ...offerFilesTool(listingDefaultFiles).functionDeclarations
+          ]
         : []),
-      ...(catalog.length ? searchArchiveTool(settings.documentCategories).functionDeclarations : []),
+      ...(catalog.length
+        ? searchArchiveTool(settings.documentCategories, listingDefaultFiles).functionDeclarations
+        : []),
       ...(schema.length
         ? [
             ...QUERY_DATABASE_TOOL.functionDeclarations,
@@ -159,6 +167,8 @@ export async function streamAgentReply({
           documentSelection: settings.documentSelectionInstructions,
           documentSelectionAttachments: settings.documentSelectionAttachments,
           documentCategories: settings.documentCategories,
+          listingDefaultFiles,
+          listingInstructions: settings.listingInstructions,
           schema,
           databaseInstructions: settings.databaseInstructions,
           databaseSelection: settings.databaseSelectionInstructions,
@@ -287,6 +297,7 @@ export async function streamAgentReply({
       message = await runToolCalls(calls, {
         catalog,
         categories: settings.documentCategories,
+        listingDefaultFiles,
         schema,
         round,
         isAdmin,

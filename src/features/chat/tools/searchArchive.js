@@ -9,11 +9,14 @@
  * A listing ("che moduli ci sono per il mutuo?", "mostrami le ultime 15 comunicazioni di Direzione") is one call
  * of this tool: the model adds `list_title`, the heading of the list, and the tool itself puts the card on screen
  * (`showListingCard`, the one `offer_files` shows with reason "listing") with the files in the order found, then
- * tells the model the list is already there and to write one short line at most. It used to be two calls, this
- * one and then `offer_files`, and a light model (gemini-3.5-flash-lite) searched and then wrote "Ecco le
- * comunicazioni…" in text without the second call, so no card appeared. Without `list_title` nothing is shown:
- * the tool is a search, whose result the model delivers, reads or offers. The activity row of the search stays
- * (it is not drawn in the chat, it only says how many were found in the history); the card is its own activity.
+ * tells the model the list is already there, not to repeat it and how many of how many are shown. What to write
+ * under the list is not said here: it is the admin's (`listingInstructions`, in the system prompt, Modello IA → Uso
+ * dei documenti), as is how many files a listing shows when no number is asked (`listingDefaultFiles`). It used to
+ * be two calls, this one and then `offer_files`, and a light model (gemini-3.5-flash-lite) searched and then wrote
+ * "Ecco le comunicazioni…" in text without the second call, so no card appeared. Without `list_title` nothing is
+ * shown: the tool is a search, whose result the model delivers, reads or offers. The activity row of the search
+ * stays (it is not drawn in the chat, it only says how many were found in the history); the card is its own
+ * activity.
  *
  * Why the studied documents are searched too: a listing is a job for this tool, not for the model reading the
  * system prompt's list. Asked for "the communications sent by Direzione, most recent first", the model composed
@@ -34,7 +37,11 @@ import {
   searchArchive
 } from '@/features/documents/searchArchive';
 import { documentDay } from '@/features/documents/documentDate';
-import { DEFAULT_LISTING_FILES, clampListingLimit } from '@/features/documents/listingLimits';
+import {
+  DEFAULT_LISTING_FILES,
+  clampListingLimit,
+  listingDefaultFilesOf
+} from '@/features/documents/listingLimits';
 import { showListingCard } from './offerFiles';
 
 export const SEARCH_ARCHIVE_TOOL_NAME = 'search_archive';
@@ -42,8 +49,10 @@ export const SEARCH_ARCHIVE_TOOL_NAME = 'search_archive';
 /**
  * The tool as the model sees it. `categories` is the admins' list: with it the `category` argument is an
  * enum, so the model picks a real name (a name it still gets wrong is answered with the list, see below).
+ * `defaultFiles` is how many files a listing shows when no number is asked for: the admin's `listingDefaultFiles`
+ * (Modello IA → Uso dei documenti), already clamped to 1–50.
  */
-export function searchArchiveTool(categories = []) {
+export function searchArchiveTool(categories = [], defaultFiles = DEFAULT_LISTING_FILES) {
   return {
     functionDeclarations: [
       {
@@ -96,9 +105,9 @@ export function searchArchiveTool(categories = []) {
             limit: {
               type: 'integer',
               description:
-                `Quanti file restituire. ${DEFAULT_LISTING_FILES} se l'operatore e le istruzioni ` +
+                `Quanti file restituire. ${defaultFiles} se l'operatore e le istruzioni ` +
                 'dell\'amministratore non indicano un numero; altrimenti quel numero (es. "le ultime 20" → 20), ' +
-                `al massimo ${MAX_SEARCH_RESULTS}. Se non lo indichi restituisce ${DEFAULT_SEARCH_RESULTS} file.`
+                `al massimo ${MAX_SEARCH_RESULTS}. Se non lo indichi restituisce ${DEFAULT_SEARCH_RESULTS} file (${defaultFiles} con list_title).`
             }
           },
           required: ['query']
@@ -122,15 +131,26 @@ const requestedSort = value => (value === SEARCH_SORT.recent ? SEARCH_SORT.recen
 /** One call to `search_archive`. Returns the `{response}` half of a functionResponse. */
 export async function runSearchArchiveCall(
   call,
-  { catalog, categories = [], round, index, onActivityStart, onActivityEnd }
+  {
+    catalog,
+    categories = [],
+    listingDefaultFiles = DEFAULT_LISTING_FILES,
+    round,
+    index,
+    onActivityStart,
+    onActivityEnd
+  }
 ) {
   const query = typeof call.args?.query === 'string' ? call.args.query : '';
   const category = typeof call.args?.category === 'string' ? call.args.category : '';
   const sort = requestedSort(call.args?.sort);
   // a blank title is no title: the call is a plain search
   const listTitle = typeof call.args?.list_title === 'string' ? call.args.list_title.trim() : '';
-  // a listing the model gave no number for is the card's usual size, not the ten of a search
-  const limit = requestedLimit(call.args?.limit, listTitle ? DEFAULT_LISTING_FILES : DEFAULT_SEARCH_RESULTS);
+  // a listing the model gave no number for is the card's usual size (the admin's `listingDefaultFiles`), not the ten of a search
+  const limit = requestedLimit(
+    call.args?.limit,
+    listTitle ? listingDefaultFilesOf(listingDefaultFiles) : DEFAULT_SEARCH_RESULTS
+  );
   const activityId = `archive-${round}-${index}`;
   onActivityStart(activityId, { kind: 'archive', label: "Cerco nell'archivio" });
 
@@ -180,11 +200,14 @@ export async function runSearchArchiveCall(
           mode,
           ...(documentDay(date) ? { date: documentDay(date) } : {})
         })),
+        // the technical part only: what to write under the list is the admin's (`listingInstructions`, in the system
+        // prompt), so the counts are given as facts, not as a sentence to say
         note:
-          `the operator already sees a list of ${results.length} file${results.length === 1 ? '' : 's'} on screen, each with a download button, in this order: do not call offer_files, do not write the list again, do not describe the files. Write at most one short line` +
+          `the operator already sees a list of ${results.length} file${results.length === 1 ? '' : 's'} on screen, each with a download button, in this order: do not call offer_files, do not write the list again, do not describe the files. ` +
           (total > results.length
-            ? `: say there are ${total} in all (${total - results.length} more), and that the operator can ask for more (up to ${MAX_SEARCH_RESULTS}) or narrow by words or category.`
-            : '.')
+            ? `${results.length} of ${total} matching files are shown (${total - results.length} more are not). `
+            : `All ${total} matching file${total === 1 ? ' is' : 's are'} shown. `) +
+          'For what to write under the list, follow the instructions on lists in the system prompt.'
       }
     };
   }

@@ -1,4 +1,5 @@
 import { DEFAULT_DOCUMENT_CATEGORIES } from '@/features/documents/categories';
+import { DEFAULT_LISTING_FILES, MAX_LISTING_FILES } from '@/features/documents/listingLimits';
 import { DEFAULT_CHAT_MODEL, DEFAULT_INDEXING_MODEL } from './models';
 
 /** Icon ids an admin can pick for a welcome shortcut, with their Italian display name. */
@@ -74,6 +75,13 @@ const DEFAULT_DOCUMENT_SELECTION_INSTRUCTIONS = `Se uno di questi sembra rilevan
 Se la domanda mette a confronto più istituti o prodotti, apri il documento di ognuno prima di rispondere: non rispondere su uno solo.
 Se nessuno è pertinente alla domanda, dillo e rispondi con quello che sai.`;
 
+// How the assistant presents a list of files (Modello IA → Uso dei documenti): the behaviour only. The contract with
+// `search_archive` (one call with list_title, no offer_files, never more than the cap, archive files only delivered)
+// is fixed in chat/systemPrompt.js whatever the admin saved here, and so is the cap (MAX_LISTING_FILES). "The default
+// number" is the `listingDefaultFiles` setting, stated in the fixed part.
+const DEFAULT_LISTING_INSTRUCTIONS = `Quanti file: se l'operatore chiede un numero ("le ultime 20 comunicazioni"), o le istruzioni dell'amministratore dicono quanti file mostrare per quel tipo di elenco ("per le comunicazioni mostra le ultime 15"), usa quel numero come limit, fino a ${MAX_LISTING_FILES}. Se i due numeri sono diversi vale quello dell'operatore. Se nessuno dice un numero vale il numero predefinito.
+Sotto l'elenco: scrivi al massimo una riga breve. Se i risultati sono più di quelli mostrati, di' quanti sono in tutto e invita a chiedere un numero maggiore (fino a ${MAX_LISTING_FILES}) o a restringere con qualche parola o con la categoria.`;
+
 const DEFAULT_DATABASE_INSTRUCTIONS = `Il database è MariaDB 11.8 (dialetto MySQL, non PostgreSQL): usa i backtick per i nomi con
 caratteri speciali, mai le doppie virgolette.
 Esistono solo le tabelle elencate qui sotto: non inventarne altre. Non conosci ancora le colonne di
@@ -132,6 +140,11 @@ export const DEFAULT_SETTINGS = {
   documentCategories: DEFAULT_DOCUMENT_CATEGORIES,
   documentSelectionInstructions: DEFAULT_DOCUMENT_SELECTION_INSTRUCTIONS,
   documentSelectionAttachments: [],
+  // lists of files ("che moduli ci sono per il mutuo?", "le ultime 20 comunicazioni"): how many files a list shows
+  // when nobody asks for a number (1–50; the cap of 50 is the code's, listingLimits.js) and the admin's wording of
+  // how the assistant handles them; empty text = the default. Chat only: the server never reads them
+  listingDefaultFiles: DEFAULT_LISTING_FILES,
+  listingInstructions: DEFAULT_LISTING_INSTRUCTIONS,
   databaseInstructions: DEFAULT_DATABASE_INSTRUCTIONS,
   databaseAttachments: [],
   databaseSelectionInstructions: DEFAULT_DATABASE_SELECTION_INSTRUCTIONS,

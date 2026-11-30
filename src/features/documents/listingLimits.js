@@ -4,7 +4,9 @@
  * ultime 20 comunicazioni".
  *
  *   DEFAULT_LISTING_FILES   what is shown when neither the operator's message nor the admin's instructions say how
- *                           many: the card stays a small grid of thumbnails
+ *                           many: the card stays a small grid of thumbnails. It is the factory value of the admin's
+ *                           `listingDefaultFiles` setting (Modello IA → Uso dei documenti), which is what the chat
+ *                           uses (`listingDefaultFilesOf`); the document lists without AI keep their own `limit`
  *   MAX_LISTING_FILES       the hard cap, whoever asks: the card is a scrolling list past a few files
  *                           (components/FileChoiceCard.jsx), but there has to be an end
  *
@@ -19,3 +21,6 @@ export function clampListingLimit(value, fallback = DEFAULT_LISTING_FILES) {
   const number = Math.round(Number(value));
   return Number.isFinite(number) && number >= 1 ? Math.min(MAX_LISTING_FILES, number) : fallback;
 }
+
+/** The admin's `listingDefaultFiles` as a whole number from 1 to the cap; the factory default when it is missing or not a number. */
+export const listingDefaultFilesOf = value => clampListingLimit(value, DEFAULT_LISTING_FILES);

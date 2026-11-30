@@ -10,6 +10,7 @@ import { FIRESTORE_ROOT } from '@/shared/firebase/paths';
 import { normalizeCommands } from '@/features/chat/commands/commandSettings';
 import { normalizeDocumentLists } from '@/features/chat/documentLists/documentListSettings';
 import { normalizeCategoryList } from '@/features/documents/categories';
+import { listingDefaultFilesOf } from '@/features/documents/listingLimits';
 import { DEFAULT_SETTINGS } from './defaultSettings';
 
 const settingsDoc = () => doc(db, ...FIRESTORE_ROOT, 'config', 'settings');
@@ -40,6 +41,9 @@ function withDefaults(stored) {
   const settings = {
     ...DEFAULT_SETTINGS,
     ...stored,
+    // a whole number from 1 to the cap of 50 (the factory 6 when missing or not a number); the text of the listing
+    // instructions is left as saved, empty meaning the default where it is used (chat/systemPrompt.js)
+    listingDefaultFiles: listingDefaultFilesOf(stored.listingDefaultFiles),
     historyLimit: { ...DEFAULT_SETTINGS.historyLimit, ...(stored.historyLimit || {}) },
     chartLimits: { ...DEFAULT_SETTINGS.chartLimits, ...(stored.chartLimits || {}) },
     // the list of commands without AI; settings saved with the old single `erogatoCommand` give one command

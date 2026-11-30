@@ -38,10 +38,11 @@ const { SEARCH_ARCHIVE_TOOL_NAME, runSearchArchiveCall, searchArchiveTool } = aw
   src('features/chat/tools/searchArchive.js')
 );
 const { runShareFileCall } = await import(src('features/chat/tools/shareFile.js'));
-const { OFFER_FILES_REPLACE_KEY, OFFER_FILES_TOOL, runOfferFilesCall } = await import(
+const { OFFER_FILES_REPLACE_KEY, offerFilesTool, runOfferFilesCall } = await import(
   src('features/chat/tools/offerFiles.js')
 );
 const { DEFAULT_LISTING_FILES, MAX_LISTING_FILES } = await import(src('features/documents/listingLimits.js'));
+const { DEFAULT_SETTINGS } = await import(src('features/settings/defaultSettings.js'));
 const { runToolCalls } = await import(src('features/chat/tools/runToolCalls.js'));
 const { ARCHIVE_ONLY_REFUSAL } = await import(src('features/documents/archiveMode.js'));
 
@@ -81,13 +82,14 @@ const DELEGA = entry('delega-1', 'Delega di pagamento.pdf', {
   categories: ['Cessione del quinto', 'Modulistica']
 });
 
-const prompt = catalog =>
+const prompt = (catalog, extra = {}) =>
   buildSystemInstruction({
     instructions: 'ISTRUZIONI',
     catalog,
     documentSelection: 'SELEZIONE',
     documentCategories: LIST,
-    clarificationFrequency: 'when_needed'
+    clarificationFrequency: 'when_needed',
+    ...extra
   });
 
 // ── the system prompt ────────────────────────────────────────────────────────
@@ -161,25 +163,114 @@ test('without archive files the prompt has no archive block, but the rules for l
 test('the rules for lists say how many files to show: 6 unless a number is asked for, 50 at most', () => {
   assert.equal(DEFAULT_LISTING_FILES, 6);
   assert.equal(MAX_LISTING_FILES, 50);
+  assert.equal(DEFAULT_SETTINGS.listingDefaultFiles, DEFAULT_LISTING_FILES);
+  // the default wording does not carry the number itself: the setting does, and the two must not disagree
+  assert.ok(!DEFAULT_SETTINGS.listingInstructions.includes('6'));
   for (const catalog of [[POLICY], [PRIVACY], [POLICY, PRIVACY, DELEGA]]) {
-    const text = prompt(catalog);
+    // the settings of a fresh install: the default number and the default wording
+    const text = prompt(catalog, {
+      listingDefaultFiles: DEFAULT_SETTINGS.listingDefaultFiles,
+      listingInstructions: DEFAULT_SETTINGS.listingInstructions
+    });
     const rules = text.slice(text.indexOf('Regole per gli elenchi di file'));
-    // the default, and where a bigger number comes from: the operator's message or the admin's instructions
-    assert.ok(rules.includes('al massimo 6 (limit 6)'));
-    assert.ok(rules.includes("le istruzioni dell'amministratore dicono quanti file mostrare"));
-    assert.ok(rules.includes('"le ultime 20 comunicazioni"'));
-    assert.ok(rules.includes('"per le comunicazioni mostra le ultime 15"'));
-    assert.ok(rules.includes('fino a 50'));
-    assert.ok(rules.includes('Non superare mai 50'));
-    // one call, one card with all the files, in the order search_archive found them
+    // the fixed part: the tool, one call with a title, the default number, the cap
+    assert.ok(rules.includes('limit con quanti file mostrare, e list_title'));
     assert.ok(rules.includes('con una sola chiamata'));
     assert.ok(rules.includes("nell'ordine in cui li ha trovati"));
-    assert.ok(rules.includes('limit con quanti file mostrare, e list_title'));
+    assert.ok(rules.includes('tu non chiami offer_files'));
+    assert.ok(rules.includes('Il numero predefinito di file di un elenco è 6'));
+    assert.ok(rules.includes('passa limit 6'));
+    assert.ok(rules.includes('Non superare mai 50'));
+    assert.ok(rules.includes('non elencare i file nel testo'));
+    assert.ok(rules.includes('mode "archive" si consegnano soltanto'));
+    // the default wording, which is what the rules used to say: where a bigger number comes from, who wins, what to write
+    assert.ok(rules.includes('Come presentare gli elenchi di file:'));
+    assert.ok(rules.includes('"le ultime 20 comunicazioni"'));
+    assert.ok(rules.includes("le istruzioni dell'amministratore dicono quanti file mostrare"));
+    assert.ok(rules.includes('"per le comunicazioni mostra le ultime 15"'));
+    assert.ok(rules.includes('usa quel numero come limit, fino a 50'));
+    assert.ok(rules.includes("vale quello dell'operatore"));
+    assert.ok(rules.includes('al massimo una riga breve'));
+    assert.ok(rules.includes("di' quanti sono in tutto"));
+    assert.ok(rules.includes('chiedere un numero maggiore (fino a 50)'));
+    assert.ok(rules.includes('restringere'));
+    // the wording follows the fixed rules, not the other way round
+    assert.ok(rules.indexOf('Come presentare gli elenchi di file:') > rules.indexOf('Non superare mai 50'));
   }
+  // settings that were never saved (the fields are missing) are the same as the defaults
+  const missing = prompt([POLICY, PRIVACY, DELEGA]);
+  const saved = prompt([POLICY, PRIVACY, DELEGA], {
+    listingDefaultFiles: 6,
+    listingInstructions: DEFAULT_SETTINGS.listingInstructions
+  });
+  assert.equal(missing, saved);
   // no 6 is left over elsewhere as a hard limit: the candidates of a choice are "di norma" 6, a bigger listing is allowed
   const text = prompt([POLICY, PRIVACY, DELEGA]);
   assert.ok(text.includes('almeno 2 e di norma al massimo 6'));
   assert.ok(!text.includes('offer_files ne mostra al massimo 6'));
+});
+
+test('the admin’s wording and number for lists reach the prompt, after the fixed rules that stay', () => {
+  const text = prompt([POLICY, PRIVACY, DELEGA], {
+    listingDefaultFiles: 12,
+    listingInstructions: '  Mostra sempre il totale in grassetto e chiedi se serve altro.  '
+  });
+  const rules = text.slice(text.indexOf('Regole per gli elenchi di file'));
+  // the admin's text, trimmed, in place of the default wording
+  assert.ok(
+    rules.includes(
+      'Come presentare gli elenchi di file:\nMostra sempre il totale in grassetto e chiedi se serve altro.\n'
+    )
+  );
+  assert.ok(!rules.includes("vale quello dell'operatore"));
+  assert.ok(!rules.includes('al massimo una riga breve'));
+  // the number is the admin's, everywhere the prompt speaks of the usual size of a list
+  assert.ok(rules.includes('Il numero predefinito di file di un elenco è 12'));
+  assert.ok(rules.includes('passa limit 12'));
+  assert.ok(text.includes('almeno 2 e di norma al massimo 12'));
+  assert.ok(text.includes('(fino a 12), proponi quelli con offer_files'));
+  assert.ok(text.includes('di norma fino a 12, fino a 50 solo se'));
+  assert.ok(!text.includes('limit 6'));
+  assert.ok(!text.includes('al massimo 6'));
+  // whatever the admin wrote, the contract with the tool and the cap are still there
+  for (const fixed of [
+    'Chiama search_archive',
+    "list_title con il titolo dell'elenco",
+    'tu non chiami offer_files',
+    'Non superare mai 50',
+    'mode "archive" si consegnano soltanto'
+  ]) {
+    assert.ok(rules.includes(fixed), fixed);
+  }
+});
+
+test('an empty (or blank) text for lists is the default one, and a number that is no number is the factory six', () => {
+  const reference = prompt([POLICY, PRIVACY, DELEGA], {
+    listingDefaultFiles: 6,
+    listingInstructions: DEFAULT_SETTINGS.listingInstructions
+  });
+  for (const listingInstructions of ['', '   \n ', undefined, null]) {
+    assert.equal(prompt([POLICY, PRIVACY, DELEGA], { listingInstructions }), reference);
+  }
+  for (const listingDefaultFiles of [0, -4, 'molti', null, NaN]) {
+    assert.equal(
+      prompt([POLICY, PRIVACY, DELEGA], { listingDefaultFiles }),
+      reference,
+      String(listingDefaultFiles)
+    );
+  }
+  // the cap is the code's: a number above it is 50, not more
+  const capped = prompt([POLICY], { listingDefaultFiles: 500 });
+  assert.ok(capped.includes('Il numero predefinito di file di un elenco è 50'));
+  assert.ok(!capped.includes('500'));
+});
+
+test('the lists have their rules even with no studied document, and with the admin’s wording', () => {
+  const text = prompt([PRIVACY], { listingDefaultFiles: 3, listingInstructions: 'Scrivi solo "Ecco".' });
+  assert.ok(text.includes('passa limit 3'));
+  assert.ok(text.includes('Come presentare gli elenchi di file:\nScrivi solo "Ecco".'));
+  // an empty archive has no rules for lists: there is nothing to list
+  assert.ok(!prompt([], { listingInstructions: 'x' }).includes('Come presentare gli elenchi'));
 });
 
 test('a catalog of archive files only has no list to study, but the rules to hand them over', () => {
@@ -495,12 +586,12 @@ test('every offer_files card that was shown carries the same replaceKey, a faile
 });
 
 test('the model is told to call offer_files once per reply, in the tool and in the prompt', () => {
-  const [declaration] = OFFER_FILES_TOOL.functionDeclarations;
+  const [declaration] = offerFilesTool().functionDeclarations;
   assert.ok(declaration.description.includes('una volta per risposta'));
 });
 
 test('the tool the model sees lists the three reasons and says when to use "listing"', () => {
-  const [declaration] = OFFER_FILES_TOOL.functionDeclarations;
+  const [declaration] = offerFilesTool().functionDeclarations;
   assert.deepEqual(declaration.parameters.properties.reason.enum, ['ambiguous', 'no_exact_match', 'listing']);
   assert.ok(declaration.description.includes('reason "listing"'));
   assert.ok(declaration.parameters.properties.question.description.includes('Moduli per il mutuo'));
@@ -637,7 +728,7 @@ test('a card carries the day of each file, when it has one, and nothing else abo
 });
 
 test('the tool offer_files says 6 as the rule and 50 as the most, to ask for it', () => {
-  const [declaration] = OFFER_FILES_TOOL.functionDeclarations;
+  const [declaration] = offerFilesTool().functionDeclarations;
   assert.ok(declaration.description.includes('di solito da 1 a 6'));
   assert.ok(declaration.description.includes('fino a 50'));
   assert.ok(declaration.parameters.properties.ids.description.includes('Da 1 a 6 id'));
@@ -692,7 +783,12 @@ test('search_archive with list_title shows the listing card itself, in the order
   assert.ok(response.files.every(f => !('description' in f)));
   assert.ok(response.note.includes('already sees a list of 3 files'));
   assert.ok(response.note.includes('do not call offer_files'));
-  assert.ok(response.note.includes('say there are 8 in all (5 more)'));
+  // the counts are facts; what to write under the list is not dictated here, it is the admin's (the system prompt)
+  assert.ok(response.note.includes('3 of 8 matching files are shown (5 more are not)'));
+  assert.ok(response.note.includes('instructions on lists in the system prompt'));
+  for (const wording of ['Write at most', 'one short line', 'say there are', 'ask for more', 'narrow']) {
+    assert.ok(!response.note.includes(wording), wording);
+  }
 });
 
 test('a listing card has the same shape and the same replaceKey as the one offer_files shows, so they never stack', async () => {
@@ -709,8 +805,9 @@ test('a listing card has the same shape and the same replaceKey as the one offer
   assert.equal(card.replaceKey, other.replaceKey);
   assert.equal(cards(listed.events).length, 1);
   assert.equal(cards(offered.events).length, 1);
-  // all the files fit: nothing to say about more
-  assert.ok(!listed.response.note.includes('in all'));
+  // all the files fit: nothing is left out
+  assert.ok(listed.response.note.includes('All 4 matching files are shown'));
+  assert.ok(!listed.response.note.includes('more are not'));
 });
 
 test('search_archive with list_title shows as many files as asked, 6 when no number is given, 50 at most', async () => {
@@ -719,7 +816,8 @@ test('search_archive with list_title shows as many files as asked, 6 when no num
   const asked = await search({ ...base, limit: 20 }, catalog);
   assert.equal(cardEnd(asked.events).files.length, 20);
   assert.equal(asked.response.shown, 20);
-  assert.ok(asked.response.note.includes('say there are 60 in all (40 more)'));
+  assert.ok(asked.response.note.includes('20 of 60 matching files are shown (40 more are not)'));
+  assert.equal(asked.response.total, 60);
 
   // no number: the size of the usual card, not the ten of a plain search
   const none = await search(base, catalog);
@@ -795,6 +893,7 @@ test('a listing of one file stays a listing, and a long title is cut like a ques
     ['privacy-1']
   );
   assert.ok(one.response.note.includes('already sees a list of 1 file on screen'));
+  assert.ok(one.response.note.includes('All 1 matching file is shown'));
 
   const long = await search({ query: 'privacy', list_title: ` ${'T'.repeat(300)} ` });
   assert.equal(cardEnd(long.events).label.length, 200);
@@ -810,6 +909,94 @@ test('the tool the model sees has an optional `list_title`, and says it is how a
   assert.ok(declaration.description.includes('UNA volta'));
   assert.ok(declaration.description.includes('Senza list_title non viene mostrato niente'));
   // offer_files points the other way, for the lists
-  const [offer] = OFFER_FILES_TOOL.functionDeclarations;
+  const [offer] = offerFilesTool().functionDeclarations;
   assert.ok(offer.description.includes('lo mostra search_archive con list_title'));
+});
+
+// ── the admin's default number for a listing (`listingDefaultFiles`) ─────────
+
+const searchWith = async (args, catalog, extra) => {
+  const a = activity();
+  const result = await runSearchArchiveCall(
+    { args },
+    { catalog, categories: LIST, round: 0, index: 0, ...extra, ...a }
+  );
+  return { ...result, events: a.events };
+};
+
+test('search_archive with list_title and no limit shows the admin’s default number of files', async () => {
+  const catalog = communications(60);
+  const base = { query: '', category: 'Mutuo', sort: 'recent', list_title: 'Comunicazioni' };
+
+  const ten = await searchWith(base, catalog, { listingDefaultFiles: 10 });
+  assert.equal(cardEnd(ten.events).files.length, 10);
+  assert.equal(ten.response.shown, 10);
+  assert.equal(ten.response.total, 60);
+  assert.ok(ten.response.note.includes('10 of 60 matching files are shown (50 more are not)'));
+
+  const two = await searchWith(base, catalog, { listingDefaultFiles: 2 });
+  assert.equal(two.response.shown, 2);
+  assert.deepEqual(
+    cardEnd(two.events).files.map(f => f.documentId),
+    ['com-59', 'com-58']
+  );
+
+  // not given (nothing in the context) or not a usable number: the factory six; above the cap: the cap
+  assert.equal((await searchWith(base, catalog, {})).response.shown, DEFAULT_LISTING_FILES);
+  assert.equal((await searchWith(base, catalog, { listingDefaultFiles: 'tanti' })).response.shown, 6);
+  assert.equal(
+    (await searchWith(base, catalog, { listingDefaultFiles: 999 })).response.shown,
+    MAX_LISTING_FILES
+  );
+
+  // a number asked for beats the default, a bad one falls back to it
+  assert.equal(
+    (await searchWith({ ...base, limit: 20 }, catalog, { listingDefaultFiles: 10 })).response.shown,
+    20
+  );
+  assert.equal(
+    (await searchWith({ ...base, limit: 'tante' }, catalog, { listingDefaultFiles: 10 })).response.shown,
+    10
+  );
+  // a plain search (no title) keeps its ten, whatever the default of the listings
+  const plain = await searchWith({ query: '', category: 'Mutuo', sort: 'recent' }, catalog, {
+    listingDefaultFiles: 3
+  });
+  assert.equal(plain.response.shown, 10);
+  assert.equal(cards(plain.events).length, 0);
+});
+
+test('the dispatcher hands the default number of a listing to search_archive', async () => {
+  const a = activity();
+  const [reply] = await runToolCalls(
+    [
+      {
+        id: 'c1',
+        name: 'search_archive',
+        args: { query: '', category: 'Mutuo', list_title: 'Comunicazioni' }
+      }
+    ],
+    { catalog: communications(20), categories: LIST, listingDefaultFiles: 4, round: 0, ...a }
+  );
+  assert.equal(reply.functionResponse.response.shown, 4);
+  assert.equal(cardEnd(a.events).files.length, 4);
+});
+
+test('the tools the model sees say the admin’s number as the usual size of a list, and 50 as the most', () => {
+  const [search] = searchArchiveTool(LIST, 10).functionDeclarations;
+  assert.ok(search.parameters.properties.limit.description.includes('Quanti file restituire. 10 se'));
+  assert.ok(search.parameters.properties.limit.description.includes('(10 con list_title)'));
+  assert.ok(search.parameters.properties.limit.description.includes('50'));
+  const [offer] = offerFilesTool(10).functionDeclarations;
+  assert.ok(offer.description.includes('di solito da 1 a 10'));
+  assert.ok(offer.description.includes('fino a 50'));
+  assert.ok(offer.parameters.properties.ids.description.includes('Da 1 a 10 id'));
+  assert.ok(!offer.description.includes('da 1 a 6'));
+  // without a number they are the factory ones
+  assert.ok(
+    searchArchiveTool(LIST).functionDeclarations[0].parameters.properties.limit.description.includes(
+      'Quanti file restituire. 6 se'
+    )
+  );
+  assert.ok(offerFilesTool().functionDeclarations[0].description.includes('di solito da 1 a 6'));
 });

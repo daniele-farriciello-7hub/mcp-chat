@@ -12,9 +12,10 @@
  * cerchi") or `listing` (the operator asked what files exist, a category or a kind of file: the header is just
  * the title the model gives it, e.g. "Moduli per il mutuo", and there is no "Nessuno di questi").
  *
- * 1 to 6 files as a rule, and up to 50 when the operator's message ("mostrami le ultime 20 comunicazioni") or the
- * admin's instructions ("per le comunicazioni mostra le ultime 15") ask for a number (documents/listingLimits.js):
- * the model decides, the handler only enforces the cap. Past a few files the card is a compact scrolling list
+ * 1 to 6 files as a rule (the admin's `listingDefaultFiles`, Modello IA → Uso dei documenti; 6 is the factory value),
+ * and up to 50 when the operator's message ("mostrami le ultime 20 comunicazioni") or the admin's instructions
+ * ("per le comunicazioni mostra le ultime 15") ask for a number (documents/listingLimits.js): the model decides, the
+ * handler only enforces the cap. Past a few files the card is a compact scrolling list
  * (`components/FileChoiceCard.jsx`). A single file is a "did you mean this?" and is only meaningful as
  * `no_exact_match`: with `ambiguous` (several files match) fewer than two is a contradiction, so the handler turns
  * it into `no_exact_match` instead of failing. A `listing` of one file stays a listing: a category can hold just one.
@@ -82,12 +83,16 @@ export function showListingCard(entries, { title, round, index, onActivityStart,
   });
 }
 
-export const OFFER_FILES_TOOL = {
+/**
+ * The tool as the model sees it. `defaultFiles` is the usual size of a card, the admin's `listingDefaultFiles`
+ * (already clamped to 1–50); the cap of 50 is not the admin's.
+ */
+export const offerFilesTool = (defaultFiles = DEFAULT_LISTING_FILES) => ({
   functionDeclarations: [
     {
       name: OFFER_FILES_TOOL_NAME,
       description:
-        `Mostra all'operatore le anteprime di file dell'archivio fra cui scegliere, con un clic: di solito da 1 a ${DEFAULT_LISTING_FILES}, ` +
+        `Mostra all'operatore le anteprime di file dell'archivio fra cui scegliere, con un clic: di solito da 1 a ${defaultFiles}, ` +
         `fino a ${MAX_FILES} solo se l'operatore o le istruzioni dell'amministratore chiedono un numero maggiore. Usalo quando ` +
         'più file potrebbero essere quello giusto e la richiesta non dice quale (la versione chiara e quella ' +
         'scura di un logo, formati diversi), oppure quando nessun file corrisponde esattamente ma alcuni ci ' +
@@ -114,7 +119,7 @@ export const OFFER_FILES_TOOL = {
             type: 'array',
             items: { type: 'string' },
             description:
-              `Da 1 a ${DEFAULT_LISTING_FILES} id di file (fino a ${MAX_FILES} se l'operatore o le istruzioni chiedono un numero maggiore: ` +
+              `Da 1 a ${defaultFiles} id di file (fino a ${MAX_FILES} se l'operatore o le istruzioni chiedono un numero maggiore: ` +
               '"le ultime 20") presi dall\'elenco o da search_archive, i più probabili per primi, o nell\'ordine in cui search_archive ' +
               'li ha restituiti. Un solo id è ammesso con reason "no_exact_match" o "listing"; con "ambiguous" ne servono almeno 2.'
           },
@@ -132,7 +137,7 @@ export const OFFER_FILES_TOOL = {
       }
     }
   ]
-};
+});
 
 /** One call to `offer_files`. Returns the `{response}` half of a functionResponse. */
 export async function runOfferFilesCall(call, { catalog, round, index, onActivityStart, onActivityEnd }) {

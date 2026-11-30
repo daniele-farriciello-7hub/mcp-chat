@@ -463,18 +463,18 @@ The model never calls an API itself: it returns a `functionCall` (name + JSON ar
 runs the matching handler in `chat/tools/`, and the result goes back as a `functionResponse`, up to the
 "giri" limit in settings.
 
-| Tool              | What it does                                                                                                   |
-| ----------------- | -------------------------------------------------------------------------------------------------------------- |
-| `read_document`   | opens an indexed document in full                                                                              |
-| `search_archive`  | finds documents (any mode) by words and category, best match or most recent first: 10 by default, up to 50     |
-| `share_file`      | shows an archive file (logo, image, PDF…) with a preview and a "Scarica" button                                |
-| `offer_files`     | 1–6 files (up to 50 when a number is asked for): to pick from (several match, none matches exactly) or to list |
-| `ask_options`     | 2–5 clickable answers to an ambiguous question — see "Clarifying questions" below                              |
-| `describe_table`  | columns and card of one enabled table                                                                          |
-| `query_database`  | one read-only `SELECT`, rows go back to the model (capped by the admin)                                        |
-| `export_database` | the model writes the query; the server builds the .xlsx on click, up to the admin's row limit                  |
-| `export_excel`    | a table the model already has (e.g. from documents) as .xlsx                                                   |
-| `show_chart`      | a chart drawn by the app — see below                                                                           |
+| Tool              | What it does                                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| `read_document`   | opens an indexed document in full                                                                          |
+| `search_archive`  | finds documents (any mode) by words and category, best match or most recent first: 10 by default, up to 50 |
+| `share_file`      | shows an archive file (logo, image, PDF…) with a preview and a "Scarica" button                            |
+| `offer_files`     | 1–N files (N = `listingDefaultFiles`, up to 50 when a number is asked for): to pick from or to list        |
+| `ask_options`     | 2–5 clickable answers to an ambiguous question — see "Clarifying questions" below                          |
+| `describe_table`  | columns and card of one enabled table                                                                      |
+| `query_database`  | one read-only `SELECT`, rows go back to the model (capped by the admin)                                    |
+| `export_database` | the model writes the query; the server builds the .xlsx on click, up to the admin's row limit              |
+| `export_excel`    | a table the model already has (e.g. from documents) as .xlsx                                               |
+| `show_chart`      | a chart drawn by the app — see below                                                                       |
 
 Every tool shows the operator an activity card in plain language ("Sto leggendo…", "Dati letti", "File
 pronto"), never the tool name or its arguments; admins also see the SQL that ran. A tool that fails still
@@ -511,8 +511,9 @@ può aprire documenti o interrogare il database" (default 6 giri).
   ones (and `search_archive` was not even offered when there were no archive files). Here the filter, the order and
   the count are exact. Putting a date in every line of the prompt would cost tokens on every turn for something
   this tool answers on demand, so the prompt is unchanged.
-- **Limits.** `limit` is 10 when not given, and at most 50 (`documents/listingLimits.js`: `DEFAULT_LISTING_FILES` 6,
-  `MAX_LISTING_FILES` 50; anything that is not a number is the default). With `sort: "recent"` the same filter
+- **Limits.** `limit` is 10 when not given, 6 (the admin's `listingDefaultFiles`, see "Listings") when it comes with a
+  `list_title`, and at most 50 (`documents/listingLimits.js`: `DEFAULT_LISTING_FILES` 6, the factory value of that
+  setting; `MAX_LISTING_FILES` 50, the cap; anything that is not a number is the default). With `sort: "recent"` the same filter
   (words, category) applies and the matches are ordered from the most recent document, undated ones last, the score and
   then the name breaking ties.
 - **The date of a document** (`documents/documentDate.js`, `documentDateMs`): a date written in the file name wins
@@ -523,25 +524,44 @@ può aprire documenti o interrogare il database" (default 6 giri).
   noon UTC of that day, so it is shown as the same day in Rome. The catalog entry carries it in milliseconds
   (`date`); the model gets it as `date: 'YYYY-MM-DD'` in Rome time (absent when there is none), and so does an
   `offer_files` card (`documentDate`).
-- The model then hands the files over with `offer_files` (several candidates, or a listing with
-  `reason: "listing"`: the tool description says so for "che moduli ci sono per il mutuo?" and "le ultime 20
-  comunicazioni") or `share_file` (one clear match). Both validate against the whole catalog.
+- The model then hands the files over with `offer_files` (several candidates, or a listing for which it already
+  holds the ids, `reason: "listing"`) or `share_file` (one clear match). Both validate against the whole catalog. A
+  listing ("che moduli ci sono per il mutuo?", "le ultime 20 comunicazioni") is not handed over: `search_archive`
+  with `list_title` shows it itself (see "Listings" below).
 - Activity rows, in plain Italian: "Cerco nell'archivio", then "N file trovati" / "Nessun file trovato".
 
-### Listings: how many files
+### Listings: how many files, and what to write under them
 
-A listing is the operator asking what files exist (a category, a kind of file, "le ultime N"). The rules are in
-`LISTING_RULES` (`chat/systemPrompt.js`, fixed like `FILE_SHARING_RULES`, present whenever there is any indexed
-document): call `search_archive` (category, `sort: "recent"` for the latest ones, `limit`), show the result with
-`offer_files` and `reason: "listing"`, all the ids in one call and in the order received. **How many**: 6 when neither
-the operator's message nor the admin's instructions (the "Modello IA" prompt fields, e.g. «Come sceglie i
-documenti»: "per le comunicazioni mostra le ultime 15") give a number; otherwise that number (the operator's wins
-over the instructions'), at most 50. The model decides, the code enforces the cap: `offer_files` shows 50 at most
-and tells the model if it cut the list (`capped`), the history store keeps the same 50
-(`MAX_CHOICE_FILES`, compared with the browser's cap in `history-store.test.mjs`). The card
-(`FileChoiceCard.jsx`) is the grid of thumbnails up to 8 files and, past that, a compact list (icon, name, date) in a
-box that scrolls (`max-h-[22rem]`), with the count in the header; a listing also shows each file's date. A row does
-not look the file up (fifty reads for a list mostly scrolled past): picking one gives the usual shared-file card.
+A listing is the operator asking what files exist (a category, a kind of file, "le ultime N"). One call of
+`search_archive` with `list_title` does all of it: the tool shows the card itself (`showListingCard`, the same card
+`offer_files` shows with `reason: "listing"`) and tells the model it is on screen. The rules the model gets are split in
+two, in `chat/systemPrompt.js`, present whenever there is any indexed document:
+
+- **Fixed** (`listingRules`, not editable, like `FILE_SHARING_RULES`): the contract with the tool. Do not compose the
+  list by hand; call `search_archive` once with `category`, `sort: "recent"` for the latest ones, `limit` and
+  `list_title`; the app shows the list, the model does not call `offer_files` and does not write the files in the text;
+  never more than 50 (the model shows 50 and says so); `archive` files are only delivered. It also states the default
+  number (below), because `search_archive` applies it when `limit` is missing.
+- **Editable** (`listingInstructions`): the behaviour, appended right after the fixed rules under "Come presentare gli
+  elenchi di file:". The default text is what the rules used to say: the operator's number ("le ultime 20
+  comunicazioni") or the admin's ("per le comunicazioni mostra le ultime 15") is used as `limit`, up to 50; if they
+  differ the operator's wins; under the list at most one short line, saying how many there are in all when more than
+  shown and inviting to ask for more (up to 50) or to narrow by words or category. The tool's note to the model gives
+  only the counts (`total`, `shown`, "N of M matching files are shown") and points to these instructions: the wording
+  under the card is not in the tool.
+
+| Setting (Configurazione → Modello IA → Uso dei documenti → "Elenchi di file") | Default                     | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listingDefaultFiles` (slider 1–50)                                           | 6 (`DEFAULT_LISTING_FILES`) | files a listing shows when neither the operator nor the instructions give a number. Used in the system prompt, as the `limit` default of `search_archive` with a `list_title`, and in the sizes `offer_files` and the clarification rules name ("di norma da 1 a N"). Clamped by `listingDefaultFilesOf` (`documents/listingLimits.js`) wherever it is read and by `withDefaults` in `settingsStore.js`; the 50 cap is not a setting. The "Documenti senza AI" lists keep their own `limit` |
+| `listingInstructions` (text, "Ripristina testo")                              | the wording above           | the editable behaviour; empty or blank = the default (`DEFAULT_SETTINGS.listingInstructions`); "Riporta tutto com'era di serie" resets both                                                                                                                                                                                                                                                                                                                                                 |
+
+Both are read in the browser (`chat/agent.js` passes them to `buildSystemInstruction`, `searchArchiveTool`,
+`offerFilesTool` and the tool context); the server never reads them. The cap is enforced by the code, not by the model:
+`offer_files` shows 50 at most and tells the model if it cut the list (`capped`), the history store keeps the same 50
+(`MAX_CHOICE_FILES`, compared with the browser's cap in `history-store.test.mjs`). The card (`FileChoiceCard.jsx`) is
+the grid of thumbnails up to 8 files and, past that, a compact list (icon, name, date) in a box that scrolls
+(`max-h-[22rem]`), with the count in the header; a listing also shows each file's date. A row does not look the file up
+(fifty reads for a list mostly scrolled past): picking one gives the usual shared-file card.
 
 ### `share_file` — hand over a file
 
@@ -594,7 +614,7 @@ text. Both tools end the model's turn: it writes at most one short sentence and 
   `storableActivity`, so a restored conversation shows the cards again. The model sees a picked answer as the
   user's next message, and a picked file as the "Ho scelto …" / "Ecco il file." pair.
 - The contract (when to ask, one question at most, never when the answer is the same) is fixed in
-  `systemPrompt.js` (`CLARIFICATION_RULES`, `FILE_CLARIFICATION_RULES`). The admin sets, in Configurazione →
+  `systemPrompt.js` (`CLARIFICATION_RULES`, `fileClarificationRules`). The admin sets, in Configurazione →
   Modello IA → "Domande di chiarimento", how often to ask (`clarificationFrequency`: rare / when_needed /
   often) and the ambiguities typical of the company (`clarificationInstructions`); both are appended after
   the fixed rules.
