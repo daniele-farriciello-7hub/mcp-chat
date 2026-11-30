@@ -7,7 +7,7 @@
  * the `place` — `section` null for the chat, otherwise a tab of the configuration (`SETTINGS_TABS`; 'shortcuts' for an operator
  * who is not an admin, whose only panel is their own shortcuts) and, where the tab has them, its `sub`section. Leaving the
  * configuration for another tab or the chat with edits not saved asks first (UnsavedChangesDialog); the subsections of one tab
- * share the panel's state and never ask.
+ * share the panel's state and never ask, nor does a link that takes the edits along (`keepEdits`, below).
  *
  * Two pages use it, told by `embedded` (/embed, the panel inside 7hub):
  *  · the standalone page: the sidebar is docked from 768px; the place is also in the URL hash (features/navigation/placeUrl.js),
@@ -87,7 +87,9 @@ export default function ChatPanel({
   // Goes to a place (a section, and a subsection of it). With the sidebar: normalized, written to the URL (standalone only, and
   // not when it came from there, `fromHistory`) and, if it leaves the open tab while it has edits not saved, put to the operator
   // first. Returns whether it went; `then` runs after it went, whether at once or once the operator has said to leave.
-  const navigate = (nextSection, nextSub = null, { fromHistory = false, then } = {}) => {
+  // `keepEdits` is for a link inside the configuration whose point is to carry the edits along (the tile a list of documents
+  // asks for travels with the operator to Scorciatoie): the panel stays up, so the edits stay and there is nothing to ask.
+  const navigate = (nextSection, nextSub = null, { fromHistory = false, then, keepEdits = false } = {}) => {
     const next = normalizePlace({ section: nextSection, sub: nextSub }, isAdmin);
     if (!sidebar) {
       setPlace(next);
@@ -98,7 +100,7 @@ export default function ChatPanel({
       then?.();
       return true;
     }
-    if (unsaved.current && settingsOpen && next.section !== section) {
+    if (unsaved.current && settingsOpen && next.section !== section && !keepEdits) {
       // the back button has already moved the URL: put it back where the page still is
       if (placeInUrl && fromHistory) writePlace(place, isAdmin);
       setLeaving({ next, then });

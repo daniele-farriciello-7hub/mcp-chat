@@ -44,6 +44,7 @@ const {
   MAX_FIXED_DOCUMENTS,
   createDocumentList,
   defaultEmptyMessage,
+  documentListSummary,
   listTitle,
   newDocumentListId,
   normalizeDocumentList,
@@ -71,6 +72,8 @@ const { TARGET_KIND, isTargetOn, noAiTargets, targetLabel } = await import(
   src('features/shortcuts/noAiTargets.js')
 );
 const { shortcutSummary, shortcutText } = await import(src('features/shortcuts/personalShortcuts.js'));
+const { DEFAULT_TILE_DESCRIPTION, TILE_LIMITS, newTileForList, tilesPointingTo, withoutTilesPointingTo } =
+  await import(src('features/shortcuts/listTiles.js'));
 
 beforeEach(reset);
 
@@ -280,7 +283,6 @@ test('a list needs a safe id, everything else has a default', () => {
     name: 'list-abc',
     enabled: false,
     triggers: [],
-    title: '',
     intro: '',
     emptyMessage: '',
     selection: 'rule',
@@ -355,13 +357,51 @@ test('a new list is off, a rule for the six most recent documents, with an id of
   for (let i = 0; i < 20; i++) assert.ok(newDocumentListId(taken).startsWith('list-'));
 });
 
-test('the card title is the title, else the name; the empty message is the admin’s, else a default with the name', () => {
-  assert.equal(
-    listTitle(list({ title: ' Ultime comunicazioni ', name: 'Comunicazioni' })),
-    'Ultime comunicazioni'
-  );
-  assert.equal(listTitle(list({ title: '' })), 'Comunicazioni');
+test('the card title is the list’s name; the empty message is the admin’s, else a default with the name', () => {
+  assert.equal(listTitle(list({ name: ' Ultime comunicazioni ' })), 'Ultime comunicazioni');
+  assert.equal(listTitle(list()), 'Comunicazioni');
+  assert.equal(listTitle({}), 'File disponibili');
+  // a list saved when it still had a separate title: the title is dropped, the name is the heading
+  const old = normalizeDocumentList({ id: 'list-old', name: 'Comunicazioni', title: 'Vecchio titolo' });
+  assert.equal('title' in old, false);
+  assert.equal(listTitle(old), 'Comunicazioni');
+  assert.equal(listTitle({ name: 'Comunicazioni', title: 'Vecchio titolo' }), 'Comunicazioni');
   assert.ok(defaultEmptyMessage(list()).includes('«Comunicazioni»'));
+});
+
+test('the row of a rule says what it picks: categories, a word in the name, both, or every document', () => {
+  const rule = extra => list({ selection: 'rule', limit: 8, ...extra });
+  assert.equal(documentListSummary(rule()), 'tutti i documenti · più recenti, fino a 8');
+  assert.equal(
+    documentListSummary(rule({ categories: ['Mutuo', 'Policy banca'] })),
+    'Mutuo, Policy banca · più recenti, fino a 8'
+  );
+  assert.equal(
+    documentListSummary(rule({ nameContains: 'Comunicazione' })),
+    'nome contiene "Comunicazione" · più recenti, fino a 8'
+  );
+  assert.equal(
+    documentListSummary(rule({ categories: ['Mutuo'], nameContains: 'X' })),
+    'Mutuo · nome contiene "X" · più recenti, fino a 8'
+  );
+  assert.equal(documentListSummary(rule({ sort: 'name' })), 'tutti i documenti · per nome, fino a 8');
+  assert.equal(
+    documentListSummary(rule({ nameContains: 'Direzione', sort: 'name', limit: 1 })),
+    'nome contiene "Direzione" · per nome, fino a 1'
+  );
+  // a name filter of blanks is no filter (the list is normalized the same way)
+  assert.equal(
+    documentListSummary({ ...rule(), nameContains: '   ' }),
+    'tutti i documenti · più recenti, fino a 8'
+  );
+});
+
+test('the row of a hand-made list says how many documents were chosen, whatever the rule fields hold', () => {
+  const fixed = documentIds =>
+    list({ selection: 'fixed', documentIds, categories: ['Mutuo'], nameContains: 'X' });
+  assert.equal(documentListSummary(fixed([])), 'Scelti a mano · nessun documento');
+  assert.equal(documentListSummary(fixed(['a'])), 'Scelti a mano · 1 documento');
+  assert.equal(documentListSummary(fixed(['a', 'b', 'c'])), 'Scelti a mano · 3 documenti');
 });
 
 // ── which message shows a list ───────────────────────────────────────────────
@@ -608,7 +648,7 @@ async function reply(listExtra, { settings = { documentCategories: CATEGORIES } 
 test('a list that matches shows a listing card, then its intro, with no model: zero tokens, the list’s name in history', async () => {
   world.catalog = CATALOG;
   const { events, text, done, end } = await reply({
-    title: 'Comunicazioni di Direzione',
+    name: 'Comunicazioni di Direzione',
     intro: 'Ecco le ultime comunicazioni.',
     categories: ['Comunicazioni'],
     limit: 2
@@ -629,14 +669,14 @@ test('a list that matches shows a listing card, then its intro, with no model: z
 
   assert.equal(done.model, 'elenco');
   assert.equal(done.model, DOCUMENT_LIST_MODEL);
-  assert.equal(done.command, 'Comunicazioni');
+  assert.equal(done.command, 'Comunicazioni di Direzione');
   assert.deepEqual(done.usage, { input: 0, output: 0, thinking: 0 });
   assert.equal(done.error, undefined);
   assert.ok(Number.isFinite(done.durationMs));
   assert.equal(world.calls, 1);
 });
 
-test('without an intro the line says how many files, and the title falls back on the name', async () => {
+test('without an intro the line says how many files, and the card is headed by the list’s name', async () => {
   world.catalog = CATALOG;
   const many = await reply({ categories: ['Comunicazioni'], limit: 4 });
   assert.equal(many.text, 'Ecco i file (4).');
@@ -758,4 +798,115 @@ test('every shortcut id the server accepts covers a list id', () => {
   // functions/src/shortcuts/personalShortcuts.js COMMAND_ID
   const accepted = /^[A-Za-z0-9_-]{1,64}$/;
   for (let i = 0; i < 50; i++) assert.match(newDocumentListId([]), accepted);
+});
+
+// ── the tile of a list on the welcome screen ─────────────────────────────────
+
+const plainTile = extra => ({
+  icon: 'question',
+  title: 'Domanda',
+  description: '',
+  prompt: 'Ciao?',
+  ...extra
+});
+
+test('the tiles that show a list are found by its id, each with its place among the tiles', () => {
+  const mine = list({ triggers: ['comunicazioni'] });
+  const shortcuts = [
+    plainTile(),
+    plainTile({ title: 'Comunicazioni', command: 'list-comunic' }),
+    plainTile({ title: 'Erogato', command: 'cmd-erogato' }),
+    plainTile({ title: 'Ancora comunicazioni', command: 'list-comunic' })
+  ];
+  assert.deepEqual(
+    tilesPointingTo(mine, shortcuts).map(({ index, shortcut }) => [index, shortcut.title]),
+    [
+      [1, 'Comunicazioni'],
+      [3, 'Ancora comunicazioni']
+    ]
+  );
+  assert.deepEqual(tilesPointingTo(list({ id: 'list-other' }), shortcuts), []);
+  // nothing to look at: no tiles, no list, a tile that is not an object
+  assert.deepEqual(tilesPointingTo(mine, []), []);
+  assert.deepEqual(tilesPointingTo(mine, undefined), []);
+  assert.deepEqual(tilesPointingTo(undefined, shortcuts), []);
+  assert.deepEqual(tilesPointingTo(mine, [null, 'x']), []);
+});
+
+test('the tile made for a list: its name as the title, its first word as the question, its id as the command, for everyone', () => {
+  const tile = newTileForList(list({ triggers: ['  ', 'comunicazioni', 'novità'] }), [plainTile()]);
+  assert.deepEqual(tile, {
+    icon: 'documents',
+    title: 'Comunicazioni',
+    description: DEFAULT_TILE_DESCRIPTION,
+    prompt: 'comunicazioni',
+    command: 'list-comunic'
+  });
+  // for everyone: no `uids`
+  assert.equal('uids' in tile, false);
+  // a list with no word asks with its name; the title is the name
+  const noWords = newTileForList(list({ name: 'Ultime comunicazioni' }), []);
+  assert.equal(noWords.title, 'Ultime comunicazioni');
+  assert.equal(noWords.prompt, 'Ultime comunicazioni');
+  // the admin is still typing the name: the tile still has a title and a question
+  const blank = newTileForList({ id: 'list-new', name: '   ', triggers: [] }, []);
+  assert.equal(blank.title, 'Elenco di documenti');
+  assert.equal(blank.prompt, 'Elenco di documenti');
+  // the lengths a shortcut keeps (the server's own, for a personal one)
+  const long = newTileForList(list({ name: 'x'.repeat(80) }), []);
+  assert.equal(long.title.length, TILE_LIMITS.title);
+  assert.ok(DEFAULT_TILE_DESCRIPTION.length <= TILE_LIMITS.description);
+  assert.ok(long.prompt.length <= TILE_LIMITS.prompt);
+  // the tiles are never changed
+  const tiles = [plainTile()];
+  newTileForList(list(), tiles);
+  assert.deepEqual(tiles, [plainTile()]);
+});
+
+test('a list that already has a tile gets no second one, and one with no id gets none at all', () => {
+  const mine = list();
+  assert.equal(newTileForList(mine, [plainTile({ command: 'list-comunic' })]), null);
+  // a tile for another list or a command does not count
+  assert.ok(newTileForList(mine, [plainTile({ command: 'list-other' }), plainTile({ command: 'cmd-x' })]));
+  assert.equal(newTileForList(undefined, []), null);
+  assert.equal(newTileForList({ name: 'Senza id' }, []), null);
+  // no tiles at all (settings without the field)
+  assert.ok(newTileForList(mine, undefined));
+});
+
+test('the tile made for a list runs it (whatever the text), writes its word, and survives the list being switched off or deleted', () => {
+  const mine = list({ triggers: ['comunicazioni'] });
+  const tile = newTileForList(mine, []);
+  const targets = noAiTargets({ noAiDocumentLists: [mine] });
+  // tapped: the chat gets the word and the id, and shows the list without the model
+  assert.equal(shortcutText(tile, targets), 'comunicazioni');
+  assert.equal(documentListFor(shortcutText(tile, targets), [mine], tile.command)?.id, mine.id);
+  // the server accepts the id the tile carries
+  assert.match(tile.command, /^[A-Za-z0-9_-]{1,64}$/);
+  // the list is off, or gone: the tile asks the model its word, as any shortcut would
+  const off = { ...mine, enabled: false };
+  assert.equal(documentListFor(tile.prompt, [off], tile.command), null);
+  assert.equal(shortcutText(tile, noAiTargets({ noAiDocumentLists: [off] })), 'comunicazioni');
+  assert.equal(shortcutText(tile, []), 'comunicazioni');
+  // a list with no word: the title is what the model would get (here the same as the question)
+  const bare = list({ name: 'Ultime comunicazioni' });
+  const bareTile = newTileForList(bare, []);
+  assert.equal(shortcutText(bareTile, noAiTargets({ noAiDocumentLists: [bare] })), 'Ultime comunicazioni');
+  assert.equal(shortcutText(bareTile, []), 'Ultime comunicazioni');
+});
+
+test('deleting a list with its tiles leaves the other tiles as they were, in order', () => {
+  const mine = list();
+  const keep = [plainTile({ title: 'A' }), plainTile({ title: 'B', command: 'cmd-erogato' })];
+  const shortcuts = [
+    keep[0],
+    plainTile({ command: 'list-comunic' }),
+    keep[1],
+    plainTile({ command: 'list-comunic' })
+  ];
+  assert.deepEqual(withoutTilesPointingTo(mine, shortcuts), keep);
+  // nothing points to it: the same tiles; the argument is not touched
+  assert.deepEqual(withoutTilesPointingTo(mine, keep), keep);
+  assert.equal(shortcuts.length, 4);
+  assert.deepEqual(withoutTilesPointingTo(mine, undefined), []);
 });

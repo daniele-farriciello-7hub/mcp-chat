@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import ShortcutEditor from './ShortcutEditor';
 import AllPersonalShortcuts from '@/features/shortcuts/AllPersonalShortcuts';
@@ -9,17 +9,38 @@ import { inSubsection } from '@/features/settings/settingsSections';
 
 const EMPTY_SHORTCUT = { icon: 'question', title: '', description: '', prompt: '' };
 
-/** `subsection` (settingsSections.js): riquadri (the tiles of the chat) or personali (the operators' own); none = both. */
+/**
+ * `subsection` (settingsSections.js): riquadri (the tiles of the chat) or personali (the operators' own); none = both.
+ * `openIndex` is a tile to show open when the tab appears (a list of documents sent the admin here to see its tile): it
+ * is scrolled into view, and `onOpenedIndex` tells the panel it has been taken, so it does not open again next time.
+ */
 export default function ShortcutsTab({
   shortcuts,
   targets,
   onChange,
   personalLimit = 0,
   onPersonalLimitChange,
-  subsection
+  subsection,
+  openIndex = null,
+  onOpenedIndex
 }) {
-  const [expandedIndex, setExpandedIndex] = useState(null);
+  const [expandedIndex, setExpandedIndex] = useState(openIndex);
   const [users, setUsers] = useState([]);
+  const tilesRef = useRef(null);
+
+  useEffect(() => {
+    if (openIndex === null) return undefined;
+    onOpenedIndex?.();
+    // after the panel has put every tab back at its top (SettingsPanel), which runs after this
+    const frame = requestAnimationFrame(() =>
+      tilesRef.current
+        ?.querySelector(`[data-shortcut-index="${openIndex}"]`)
+        ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    );
+    return () => cancelAnimationFrame(frame);
+    // only when the tab appears: later changes of the request are the panel clearing it
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // everyone who may use the app, for "Per chi" (admin-only on the server)
   useEffect(() => {
@@ -61,21 +82,24 @@ export default function ShortcutsTab({
             operatore può crearsi le sue scorciatoie personali dalla schermata iniziale.
           </p>
 
-          {shortcuts.map((shortcut, index) => (
-            <ShortcutEditor
-              key={index}
-              shortcut={shortcut}
-              targets={targets}
-              users={users}
-              index={index}
-              count={shortcuts.length}
-              expanded={expandedIndex === index}
-              onToggle={() => setExpandedIndex(expandedIndex === index ? null : index)}
-              onChange={(key, value) => update(index, key, value)}
-              onMove={direction => move(index, direction)}
-              onRemove={() => remove(index)}
-            />
-          ))}
+          <div ref={tilesRef} className="flex flex-col gap-2.5">
+            {shortcuts.map((shortcut, index) => (
+              <div key={index} data-shortcut-index={index}>
+                <ShortcutEditor
+                  shortcut={shortcut}
+                  targets={targets}
+                  users={users}
+                  index={index}
+                  count={shortcuts.length}
+                  expanded={expandedIndex === index}
+                  onToggle={() => setExpandedIndex(expandedIndex === index ? null : index)}
+                  onChange={(key, value) => update(index, key, value)}
+                  onMove={direction => move(index, direction)}
+                  onRemove={() => remove(index)}
+                />
+              </div>
+            ))}
+          </div>
 
           <button
             type="button"

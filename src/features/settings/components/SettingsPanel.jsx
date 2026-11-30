@@ -46,6 +46,9 @@ export default function SettingsPanel({ tab = 'model', subsection, onTabChange, 
   const [settings, setSettings] = useState(null);
   const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [saveState, setSaveState] = useState(null);
+  // the tile (its place among `settings.shortcuts`) that Scorciatoie → Riquadri opens when it is reached from a list of
+  // documents' "Apri"; the tab takes it once, when it appears (`onOpenedIndex`)
+  const [shortcutToOpen, setShortcutToOpen] = useState(null);
   const scrollRef = useRef(null);
   // with the sidebar the tabs are its entries (and the selector below is its stand-in where it is a drawer): the header names the
   // subsection and the tabs show only that one; without it the strip of tabs does the choosing and the tabs show everything
@@ -112,6 +115,13 @@ export default function SettingsPanel({ tab = 'model', subsection, onTabChange, 
     setSavedSnapshot(snapshot => JSON.stringify({ ...JSON.parse(snapshot), documentCategories }));
   };
 
+  // From a list of documents without AI: the tile that shows it, in Scorciatoie → Riquadri. The edits go along (the panel
+  // is not left, only the tab changes), so a tile just added from the list is there to see, and one "Salva" saves both.
+  const openShortcut = index => {
+    setShortcutToOpen(index);
+    onTabChange?.('shortcuts', 'riquadri', { keepEdits: true });
+  };
+
   const save = async () => {
     setSaveState('saving');
     try {
@@ -153,6 +163,8 @@ export default function SettingsPanel({ tab = 'model', subsection, onTabChange, 
               personalLimit={settings.personalShortcutsLimit}
               onPersonalLimitChange={value => update('personalShortcutsLimit', value)}
               subsection={activeSubsection}
+              openIndex={shortcutToOpen}
+              onOpenedIndex={() => setShortcutToOpen(null)}
             />
           )}
           {activeTab === 'documents' && (
@@ -162,6 +174,9 @@ export default function SettingsPanel({ tab = 'model', subsection, onTabChange, 
               documentLists={settings.noAiDocumentLists}
               commands={settings.noAiCommands}
               onDocumentListsChange={value => update('noAiDocumentLists', value)}
+              shortcuts={settings.shortcuts}
+              onShortcutsChange={value => update('shortcuts', value)}
+              onOpenShortcut={openShortcut}
               // beside the sidebar the subsections are the views; the same instance stays up while they change
               {...(inSidebar && {
                 view: DOCUMENT_VIEW_OF_SUBSECTION[activeSubsection],

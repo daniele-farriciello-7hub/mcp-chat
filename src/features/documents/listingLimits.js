@@ -7,6 +7,8 @@
  *                           many: the card stays a small grid of thumbnails. It is the factory value of the admin's
  *                           `listingDefaultFiles` setting (Modello IA → Uso dei documenti), which is what the chat
  *                           uses (`listingDefaultFilesOf`); the document lists without AI keep their own `limit`
+ *   COMPACT_LISTING_ABOVE   up to this many files the card is the grid of thumbnails; past it, the compact
+ *                           scrolling list (components/FileChoiceCard.jsx). The settings page uses it for its note
  *   MAX_LISTING_FILES       the hard cap, whoever asks: the card is a scrolling list past a few files
  *                           (components/FileChoiceCard.jsx), but there has to be an end
  *
@@ -14,6 +16,7 @@
  * cannot import this file, so functions/scripts/history-store.test.mjs compares the two. Pure.
  */
 export const DEFAULT_LISTING_FILES = 6;
+export const COMPACT_LISTING_ABOVE = 8;
 export const MAX_LISTING_FILES = 50;
 
 /** A requested number of files as a whole number from 1 to the cap; `fallback` when it is not a usable number. */
