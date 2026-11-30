@@ -45,8 +45,8 @@ import DocumentPicker from './DocumentPicker';
 const quoted = words => words.map(word => `«${word}»`).join(', ');
 
 const SELECTION_OPTIONS = [
-  { id: LIST_SELECTION.rule, name: 'Per regola' },
-  { id: LIST_SELECTION.fixed, name: 'Scelti a mano' }
+  { id: LIST_SELECTION.fixed, name: 'Scelti a mano' },
+  { id: LIST_SELECTION.rule, name: 'Per regola' }
 ];
 const SORT_OPTIONS = [
   { id: LIST_SORT.recent, name: 'Più recenti' },
@@ -228,7 +228,9 @@ function Preview({ list, entries, categories }) {
       </div>
       {shown.length === 0 ? (
         <p className="text-fs-11 leading-snug text-slate-soft">
-          In chat comparirebbe il «Messaggio se non c’è niente» (in Altre opzioni).
+          {list.selection === LIST_SELECTION.fixed && list.documentIds.length === 0
+            ? 'Scegli almeno un documento qui sopra: senza, l’elenco non si può attivare.'
+            : 'In chat comparirebbe il «Messaggio se non c’è niente» (in Altre opzioni).'}
         </p>
       ) : (
         <ul className="flex flex-col">

@@ -132,15 +132,17 @@ export function newDocumentListId(existing = []) {
 }
 
 /**
- * A new list: off, with no words, a rule for the six most recent documents of any category. The admin sets it up and
- * switches it on. `existing` is every list and command already there (ids must not repeat).
+ * A new list: off, with no words, files chosen by hand (none yet: the panel asks for one before it can be switched on).
+ * Sort and limit are already set to the defaults (recent, six) for the day the admin switches it to a rule. The admin
+ * sets it up and switches it on. `existing` is every list and command already there (ids must not repeat). Only this
+ * factory prefers 'fixed': a stored list with no `selection` still reads as a rule (`normalizeDocumentList`).
  */
 export const createDocumentList = existing =>
   normalizeDocumentList({
     id: newDocumentListId(existing),
     name: 'Nuovo elenco',
     enabled: false,
-    selection: LIST_SELECTION.rule,
+    selection: LIST_SELECTION.fixed,
     sort: LIST_SORT.recent,
     limit: DEFAULT_LISTING_FILES
   });

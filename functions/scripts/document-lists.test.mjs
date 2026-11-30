@@ -353,13 +353,19 @@ test('the lists of the settings are the array, cleaned; the first of two with on
   assert.deepEqual(normalizeDocumentLists({ noAiDocumentLists: [] }), []);
 });
 
-test('a new list is off, a rule for the six most recent documents, with an id of its own', () => {
+test('a new list is off, with hand-picked files (none yet), the rule defaults ready, and an id of its own', () => {
   const taken = [{ id: 'list-aaaaaaaa' }, { id: 'cmd-bbbbbbbb' }];
   const created = createDocumentList(taken);
   assert.match(created.id, /^list-[a-z0-9]{8}$/);
   assert.ok(!taken.some(item => item.id === created.id));
   assert.equal(created.enabled, false);
-  assert.equal(created.selection, 'rule');
+  assert.equal(created.selection, 'fixed');
+  assert.deepEqual(created.documentIds, []);
+  // with no file chosen it cannot run, so the panel will not let it be switched on
+  assert.equal(isDocumentListRunnable(created), false);
+  assert.equal(isDocumentListRunnable({ ...created, documentIds: ['a'] }), true);
+  // a stored list without `selection` is still a rule: only the factory changed
+  assert.equal(normalizeDocumentList({ id: 'list-old' }).selection, 'rule');
   assert.equal(created.sort, 'recent');
   assert.equal(created.limit, 6);
   assert.deepEqual(created.triggers, []);
