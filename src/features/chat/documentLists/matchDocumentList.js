@@ -22,11 +22,17 @@ import { LIST_SELECTION } from './documentListSettings.js';
 export const DOCUMENT_LIST_MODEL = 'elenco';
 
 /**
- * True when a list has what it takes to show something: a rule always can (it may match nothing, and then says so),
- * a fixed list needs at least one file chosen. The panel uses the same rule to allow switching a list on.
+ * True when a list has what it takes to show something: a rule always can (it may match nothing, and then says so), a
+ * fixed list needs at least one file chosen, a Drive list needs a folder. The panel uses the same rule to allow
+ * switching a list on. (A Drive folder that is no longer connected still counts: the list runs and matches nothing,
+ * and the panel shows the folder as missing.)
  */
-export const isDocumentListRunnable = list =>
-  Boolean(list) && (list.selection !== LIST_SELECTION.fixed || list.documentIds?.length > 0);
+export function isDocumentListRunnable(list) {
+  if (!list) return false;
+  if (list.selection === LIST_SELECTION.fixed) return list.documentIds?.length > 0;
+  if (list.selection === LIST_SELECTION.drive) return Boolean(list.driveSourceId);
+  return true;
+}
 
 /** A list is on for the chat when the admin switched it on and it can run. */
 export const isDocumentListOn = list => Boolean(list?.enabled) && isDocumentListRunnable(list);

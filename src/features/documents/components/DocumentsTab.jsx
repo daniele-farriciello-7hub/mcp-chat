@@ -19,7 +19,8 @@
  * without AI as `commands` (a word may not belong to both). It shows only its own section: none of the archive's header
  * (upload, counters), upload progress or indexing progress. The welcome-screen tiles (`shortcuts`, also part of the shared
  * settings) come in too, so a list can show, add and remove the tile that points to it, and `onOpenShortcut(index)` takes
- * the admin to that tile in Scorciatoie.
+ * the admin to that tile in Scorciatoie. A list can also show a Google Drive folder; when none is connected it links to
+ * the "Drive" view, which is just a change of view here.
  *
  * The five views (da indicizzare, con errore, indicizzati, Drive, categorie) are the subsections of this tab in the standalone page's
  * sidebar: it passes `view` and `onViewChange`, the strip of views is not drawn (the sidebar is it) and the counters above
@@ -282,6 +283,7 @@ export default function DocumentsTab({
           shortcuts={shortcuts}
           onShortcutsChange={onShortcutsChange}
           onOpenShortcut={onOpenShortcut}
+          onOpenDrive={() => setView('drive')}
         />
       )}
     </div>

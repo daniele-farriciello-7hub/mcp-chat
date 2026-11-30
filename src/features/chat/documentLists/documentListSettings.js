@@ -13,11 +13,17 @@
  *                 word may belong to two lists or to a list and a command (`claimTriggers`, the panels enforce it)
  *   intro         an optional line the assistant writes under the card ('' = a plain "Ecco i file")
  *   emptyMessage  what the chat says when nothing matches ('' = the default one, `defaultEmptyMessage`)
- *   selection     'rule' or 'fixed':
+ *   selection     'drive', 'fixed' or 'rule' ("Cartella Drive", "Scelti a mano", "Per categoria" in the panel):
  *     rule    categories (0..n names of settings.documentCategories: a document qualifies with any of them; none = every
  *             document), nameContains (text the file name must contain, '' = any), sort ('recent' by the document's
  *             date, documents/documentDate.js, or 'name'), limit (1 to 50, 6 by default)
  *     fixed   documentIds, the files the admin chose by hand, in the order shown; a file that is gone is skipped
+ *     drive   a Google Drive folder kept in step by the server (features/drive): driveSourceId (the id of a connected
+ *             Drive source, '' = none chosen yet), drivePath ('' = the whole source, else the path of a subfolder
+ *             inside it: folder names joined by '/', as the documents carry it in their own `drivePath`),
+ *             includeSubfolders (the folders below that path count too, true by default), plus sort and limit as in a
+ *             rule. driveSourceName is only the folder's name as it was when the admin chose it: what the panel shows
+ *             while the sources load or after the source was removed (the live name wins when there is one)
  *
  * Any document qualifies, studied or archive-only. Pure and dependency-free, so it loads in plain node.
  */
@@ -27,15 +33,18 @@ import {
   clampListingLimit
 } from '@/features/documents/listingLimits';
 
-export const LIST_SELECTION = { rule: 'rule', fixed: 'fixed' };
+export const LIST_SELECTION = { rule: 'rule', fixed: 'fixed', drive: 'drive' };
 export const LIST_SORT = { recent: 'recent', name: 'name' };
 
 /** Most files an admin can pick by hand for one list: the cap of every listing. */
 export const MAX_FIXED_DOCUMENTS = MAX_LISTING_FILES;
 export const MAX_LIST_NAME_CHARS = 80;
 export const MAX_NAME_FILTER_CHARS = 100;
+export const MAX_DRIVE_NAME_CHARS = 200;
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+// a Drive id (the id of a Drive source is the id of its folder): letters, digits, '-' and '_'
+const DRIVE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const text = value => (typeof value === 'string' ? value : '');
 
 /** What the chat says when a list matches nothing and the admin wrote no message of their own. */
@@ -49,14 +58,45 @@ export const defaultEmptyMessage = list =>
 export const listTitle = list => text(list?.name).trim() || 'File disponibili';
 
 /**
+ * A path inside a Drive source as the documents carry it (`drivePath`: folder names joined by '/', '' = the source's
+ * own folder) with no empty segments: leading, trailing and doubled slashes are dropped. Names are kept as they are
+ * (capitals and blanks matter: they are what Drive calls the folder).
+ */
+export const cleanDrivePath = value =>
+  text(value)
+    .split('/')
+    .filter(segment => segment.trim())
+    .join('/');
+
+/** The names of the folders of a Drive path, outermost first ([] = the source's own folder). */
+export const drivePathSegments = value => cleanDrivePath(value).split('/').filter(Boolean);
+
+/**
  * The one-line summary of a list for its row in the panel. A rule says what it picks (its categories, a word in the
  * name, both, or "tutti i documenti" when it has neither), then the order and the limit; a hand-made list says how
- * many documents were chosen.
+ * many documents were chosen; a Drive list names the folder (and the subfolder, when one is set).
+ *
+ * `driveSources` (optional, `[{ id, name }]`, the connected Drive folders once they are known) gives a Drive list the
+ * folder's current name and marks one that is not connected any more; without it the name saved with the list is used.
  */
-export function documentListSummary(list) {
+export function documentListSummary(list, driveSources = null) {
+  const order = list?.sort === LIST_SORT.name ? 'per nome' : 'più recenti';
   if (list?.selection === LIST_SELECTION.fixed) {
     const count = Array.isArray(list.documentIds) ? list.documentIds.length : 0;
     return `Scelti a mano · ${count === 0 ? 'nessun documento' : count === 1 ? '1 documento' : `${count} documenti`}`;
+  }
+  if (list?.selection === LIST_SELECTION.drive) {
+    if (!text(list.driveSourceId)) return 'Cartella Drive · nessuna cartella scelta';
+    const source = Array.isArray(driveSources)
+      ? driveSources.find(item => item.id === list.driveSourceId)
+      : null;
+    const name = text(source?.name).trim() || text(list.driveSourceName).trim() || 'cartella senza nome';
+    const folder = [name, ...drivePathSegments(list.drivePath)].join(' / ');
+    const notes = [
+      Array.isArray(driveSources) && !source ? 'non più collegata' : '',
+      list.includeSubfolders === false ? 'senza sottocartelle' : ''
+    ].filter(Boolean);
+    return `Cartella Drive «${folder}»${notes.length ? ` (${notes.join(', ')})` : ''} · ${order}, fino a ${list.limit}`;
   }
   const categories = Array.isArray(list?.categories) ? list.categories : [];
   const word = text(list?.nameContains).trim();
@@ -64,7 +104,6 @@ export function documentListSummary(list) {
   if (categories.length) filters.push(categories.join(', '));
   if (word) filters.push(`nome contiene "${word}"`);
   const what = filters.length ? filters.join(' · ') : 'tutti i documenti';
-  const order = list?.sort === LIST_SORT.name ? 'per nome' : 'più recenti';
   return `${what} · ${order}, fino a ${list?.limit}`;
 }
 
@@ -95,14 +134,21 @@ export function normalizeDocumentList(raw) {
     triggers: Array.isArray(raw.triggers) ? raw.triggers.filter(t => typeof t === 'string') : [],
     intro: text(raw.intro),
     emptyMessage: text(raw.emptyMessage),
-    selection: raw.selection === LIST_SELECTION.fixed ? LIST_SELECTION.fixed : LIST_SELECTION.rule,
+    selection:
+      raw.selection === LIST_SELECTION.fixed || raw.selection === LIST_SELECTION.drive
+        ? raw.selection
+        : LIST_SELECTION.rule,
     categories: uniqueStrings(raw.categories),
     nameContains: text(raw.nameContains).trim().slice(0, MAX_NAME_FILTER_CHARS),
     sort: raw.sort === LIST_SORT.name ? LIST_SORT.name : LIST_SORT.recent,
     limit: clampListingLimit(raw.limit, DEFAULT_LISTING_FILES),
     documentIds: uniqueStrings(raw.documentIds, item => item)
       .filter(id => id.length <= 200)
-      .slice(0, MAX_FIXED_DOCUMENTS)
+      .slice(0, MAX_FIXED_DOCUMENTS),
+    driveSourceId: DRIVE_ID.test(text(raw.driveSourceId).trim()) ? text(raw.driveSourceId).trim() : '',
+    driveSourceName: text(raw.driveSourceName).trim().slice(0, MAX_DRIVE_NAME_CHARS),
+    drivePath: cleanDrivePath(raw.drivePath),
+    includeSubfolders: raw.includeSubfolders !== false
   };
 }
 
@@ -132,17 +178,20 @@ export function newDocumentListId(existing = []) {
 }
 
 /**
- * A new list: off, with no words, files chosen by hand (none yet: the panel asks for one before it can be switched on).
- * Sort and limit are already set to the defaults (recent, six) for the day the admin switches it to a rule. The admin
- * sets it up and switches it on. `existing` is every list and command already there (ids must not repeat). Only this
- * factory prefers 'fixed': a stored list with no `selection` still reads as a rule (`normalizeDocumentList`).
+ * A new list: off, with no words, a Google Drive folder as the source (none chosen yet: the panel asks for one before it
+ * can be switched on). Sort and limit are already set to the defaults (recent, six), as the Drive folder and the rule
+ * use them. The admin sets it up and switches it on. `existing` is every list and command already there (ids must not
+ * repeat). `driveConnected` (default true) says whether a Drive folder is connected: the caller knows (the section reads
+ * the sources), this stays pure, and with none a new list starts as hand-picked files ('fixed', none yet) instead, as a
+ * Drive list could not be set up. Only this factory prefers 'drive' or 'fixed': a stored list with no `selection` still
+ * reads as a rule (`normalizeDocumentList`).
  */
-export const createDocumentList = existing =>
+export const createDocumentList = (existing, { driveConnected = true } = {}) =>
   normalizeDocumentList({
     id: newDocumentListId(existing),
     name: 'Nuovo elenco',
     enabled: false,
-    selection: LIST_SELECTION.fixed,
+    selection: driveConnected ? LIST_SELECTION.drive : LIST_SELECTION.fixed,
     sort: LIST_SORT.recent,
     limit: DEFAULT_LISTING_FILES
   });

@@ -9,7 +9,9 @@
  * communications" must not depend on how the documents are used), and `share_file` / `offer_files` accept the
  * ids of both. `categories` here are only those still in the admins' list. `date` is the document's date in
  * milliseconds (documentDate.js), for the listings that go "from the most recent": `search_archive` and the
- * lists without AI sort by it, and it is never written into the system prompt.
+ * lists without AI sort by it, and it is never written into the system prompt. `driveSourceIds` and `drivePath` (a
+ * Drive document's sources and folder, schema.js) are for the lists without AI that show a Drive folder: no token
+ * cost either.
  */
 'use client';
 
@@ -55,7 +57,11 @@ export async function getChatCatalog() {
       mode: modeOf(d),
       categories: visibleCategories(d.categories, documentCategories),
       // epoch ms or null: what "the most recent N" listings sort by (documentDate.js). Not in the system prompt
-      date: documentDateMs(d)
+      date: documentDateMs(d),
+      // a Drive document: the sources it belongs to and the folder it sits in, for the lists without AI that show a
+      // Drive folder (chat/documentLists/driveFolders.js). Not in the system prompt either
+      driveSourceIds: Array.isArray(d.driveSourceIds) ? d.driveSourceIds : [],
+      drivePath: typeof d.drivePath === 'string' ? d.drivePath : ''
     }));
   cache = { loadedAt: Date.now(), entries };
   return entries;

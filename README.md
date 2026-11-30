@@ -738,19 +738,39 @@ section is part of the shared settings object, so it has the panel's "Salva" bar
 
 - **A list**: `id` (generated, always `list-…`; shortcuts point to it like they point to a command), `name`, `enabled`,
   `triggers`, `title` (the card's heading; empty = the name), `intro` (optional line written under the card; empty =
-  "Ecco i file (N)."), `emptyMessage` (empty = a default naming the list) and the selection, `selection` `rule` or
-  `fixed`:
-  - **rule**: `categories` (0..n names of `documentCategories`; a document qualifies with **any** of them, none = every
+  "Ecco i file (N)."), `emptyMessage` (empty = a default naming the list) and the selection, `selection` `drive`
+  (the default of a new list, or `fixed` when no Drive folder is connected yet: the section knows the connected folders and
+  tells `createDocumentList`), `fixed` or `rule` (also what a list stored without `selection` is). The panel offers them in
+  this order, as "Cartella Drive", "Scelti a mano" and "Per categoria" (the stored value `rule` is unchanged):
+  - **drive** ("Cartella Drive"): a Google Drive folder connected in Documenti → Drive, so the list follows it as the
+    server syncs it: every file of the folder appears by itself, newest first. Fields: `driveSourceId` (the Drive source,
+    i.e. the folder's own Drive id; empty = none chosen, and then the list cannot be switched on), `drivePath` (`''` = the
+    whole source, else a subfolder inside it), `includeSubfolders` (default `true`: the folders below `drivePath` count
+    too), plus `sort` and `limit` as in a by-category list, and `driveSourceName` (the folder's name when it was chosen: only a label
+    for the row while the sources load or after the source is removed; the live name wins). A document qualifies when
+    its `driveSourceIds` include the source and its `drivePath` is the chosen path or, with `includeSubfolders`, starts
+    with it plus `/` (`isInDriveFolder`, `chat/documentLists/driveFolders.js`); studied and archive-only alike. `drivePath`
+    is the one the sync writes on each document (`joinPath` in `functions/src/drive/listing.js`): the names of the
+    subfolders from the source's root, joined by `/` (`''` for a file directly in the folder, `Direzione/2026` below it).
+    The subfolders the editor offers are the ones that appear in the indexed documents' paths (folders on the way
+    included): a folder with no document has nothing to come from. A source that is removed takes its documents out of
+    the archive, so the list matches nothing (the editor shows the folder as «non più collegata»; it does not fall back
+    to every document). Switching a hand-made list to «Cartella Drive» preselects the folder its documents all come
+    from, when they come from one. The catalog entries (`getChatCatalog`, `catalogEntryOf`) carry `driveSourceIds` and
+    `drivePath` for this; the system prompt never prints them, so they cost no tokens. A document not yet indexed is not
+    in the catalog, so it appears when it is. The editor reads the connected folders once when the section opens
+    (`useDriveFolders`, the `drive` function's `list`); with none connected it says so and links to the Drive view.
+  - **fixed** ("Scelti a mano"): `documentIds`, chosen by hand with a picker (search over the indexed documents) and
+    ordered with up / down, at most 50; an id that is gone (deleted, or no longer indexed) is skipped without a word.
+  - **rule** ("Per categoria"): `categories` (0..n names of `documentCategories`; a document qualifies with **any** of them, none = every
     document), `nameContains` (text the file name must contain, compared folded), `sort` `recent` (by the document's
-    date, undated last) or `name` (numbers read as numbers), `limit` 1–50 (default 6). A rule that names categories
+    date, undated last) or `name` (numbers read as numbers), `limit` 1–50 (default 6). A list that names categories
     none of which is still in the list matches nothing (the panel strikes them out), instead of turning "the
     communications" into "every document".
-  - **fixed**: `documentIds`, chosen by hand with a picker (search over the indexed documents) and ordered with
-    up / down, at most 50; an id that is gone (deleted, or no longer indexed) is skipped without a word.
 
 - **Which documents.** Studied and archive-only documents are both eligible: the selection works on the chat catalog
   (`getChatCatalog`), which has them all. A list can be switched on only if it can show something (a fixed one needs
-  a document).
+  a document, a Drive one a folder).
 - **When it shows.** The typed message is exactly one of the list's triggers (the same `normalizeTrigger` rules as a
   command: trimmed, lowercase, single spaces, no trailing punctuation), or a shortcut names the list's id
   (`documentListFor` in `matchDocumentList.js`). Anything longer goes to the model.
@@ -773,7 +793,7 @@ section is part of the shared settings object, so it has the panel's "Salva" bar
 - **Shortcuts.** A shortcut's `command` field can hold a list id; "Cosa fa" lists "Elenco: …" next to the commands. In the
   chat it writes the list's first trigger (or its name) as the question; a list that is off, incomplete or deleted
   sends that text to the model as for any shortcut. The server only checks the id's shape.
-- **Not done**: renaming a category in Documenti → Categorie does not rewrite the lists' rules (the old name shows struck
+- **Not done**: renaming a category in Documenti → Categorie does not rewrite the lists' category choices (the old name shows struck
   out in the list's editor until it is replaced).
 
 ## Charts in the chat
