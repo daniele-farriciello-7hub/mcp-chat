@@ -13,7 +13,7 @@
  * A `listing` is the operator browsing what exists, not choosing among candidates, so it has no "Nessuno di
  * questi" and, without a title, reads "File disponibili".
  *
- * A few files (up to COMPACT_ABOVE) are that grid of thumbnails. More — a listing can hold up to 50: "le ultime 20
+ * A few files (up to COMPACT_LISTING_ABOVE) are that grid of thumbnails. More — a listing can hold up to 50: "le ultime 20
  * comunicazioni" — become a compact list, one row per file (icon, name, date), inside a box that scrolls: fifty
  * thumbnails stacked would push the conversation off the screen. A row does not look the file up (fifty reads and
  * links for a list that is mostly scrolled past): its icon comes from the name, and a file that has gone shows
@@ -29,15 +29,13 @@ import { Check, ChevronRight, FileX } from 'lucide-react';
 import { getDocumentFile } from '@/features/documents/documentStore';
 import { formatDocumentDay } from '@/features/documents/documentDate';
 import { isImage, mimeTypeOf } from '@/features/documents/fileTypes';
+import { COMPACT_LISTING_ABOVE } from '@/features/documents/listingLimits';
 import FileTypeIcon from '@/features/documents/components/FileTypeIcon';
 import PreviewImage from '@/features/documents/components/PreviewImage';
 
 const NONE_OF_THESE = 'Nessuno di questi';
 const NO_EXACT_MATCH = 'Non ho trovato esattamente quello che cerchi. Forse intendevi:';
 const LISTING_FALLBACK = 'File disponibili';
-
-// up to this many files the card is the grid of thumbnails; past it, the compact scrolling list
-const COMPACT_ABOVE = 8;
 
 // what a row's icon is drawn from, since the row does not load the file: its extension
 const MIME_BY_EXTENSION = {
@@ -167,7 +165,7 @@ export default function FileChoiceCard({ activity, answered, onPickFile, onAsk }
   const noExactMatch = reason === 'no_exact_match';
   const listing = reason === 'listing';
   const title = noExactMatch ? NO_EXACT_MATCH : label || (listing ? LISTING_FALLBACK : '');
-  const compact = files.length > COMPACT_ABOVE;
+  const compact = files.length > COMPACT_LISTING_ABOVE;
   const pick = picked => onPickFile(activity.id, picked);
 
   return (

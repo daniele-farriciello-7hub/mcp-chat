@@ -17,7 +17,9 @@
  * without the model (features/chat/documentLists). Unlike everything else on this tab they are part of the shared settings
  * object, saved with the panel's "Salva" bar, so they come in as `documentLists` / `onDocumentListsChange` and the commands
  * without AI as `commands` (a word may not belong to both). It shows only its own section: none of the archive's header
- * (upload, counters), upload progress or indexing progress.
+ * (upload, counters), upload progress or indexing progress. The welcome-screen tiles (`shortcuts`, also part of the shared
+ * settings) come in too, so a list can show, add and remove the tile that points to it, and `onOpenShortcut(index)` takes
+ * the admin to that tile in Scorciatoie.
  *
  * The five views (da indicizzare, con errore, indicizzati, Drive, categorie) are the subsections of this tab in the standalone page's
  * sidebar: it passes `view` and `onViewChange`, the strip of views is not drawn (the sidebar is it) and the counters above
@@ -85,7 +87,10 @@ export default function DocumentsTab({
   onCategoriesSaved = () => {},
   documentLists = [],
   commands = [],
-  onDocumentListsChange = () => {}
+  onDocumentListsChange = () => {},
+  shortcuts = [],
+  onShortcutsChange = () => {},
+  onOpenShortcut
 }) {
   const [ownView, setOwnView] = useState('pending');
   const controlled = controlledView !== undefined;
@@ -274,6 +279,9 @@ export default function DocumentsTab({
           documents={catalog.documents || []}
           categories={categories}
           onChange={onDocumentListsChange}
+          shortcuts={shortcuts}
+          onShortcutsChange={onShortcutsChange}
+          onOpenShortcut={onOpenShortcut}
         />
       )}
     </div>

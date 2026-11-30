@@ -8,7 +8,9 @@
  *
  * `commands` are the commands without AI: a word may not belong to a list and to a command, nor to two lists
  * (the Database panel checks the same against the lists). `documents` are the live documents of the archive
- * (Firestore), `categories` the admins' list.
+ * (Firestore), `categories` the admins' list. `shortcuts` are the welcome-screen tiles (`settings.shortcuts`, the same
+ * shared settings object, so the same "Salva" saves them): a list shows the tile that points to it, adds one, and on
+ * deletion may take it away (features/shortcuts/listTiles.js); `onOpenShortcut(index)` goes to that tile in Scorciatoie.
  */
 'use client';
 
@@ -21,6 +23,7 @@ import { createDocumentList } from '@/features/chat/documentLists/documentListSe
 import { catalogEntryOf } from '@/features/chat/documentLists/selectDocuments';
 import { byName } from '@/features/documents/documentDate';
 import { INDEXING_STATUS } from '@/features/documents/schema';
+import { newTileForList, tilesPointingTo, withoutTilesPointingTo } from '@/features/shortcuts/listTiles';
 import NoAiDocumentListRow from './NoAiDocumentListRow';
 
 export default function NoAiDocumentListsSection({
@@ -28,7 +31,10 @@ export default function NoAiDocumentListsSection({
   commands = [],
   documents = [],
   categories = [],
-  onChange
+  onChange,
+  shortcuts = [],
+  onShortcutsChange = () => {},
+  onOpenShortcut
 }) {
   const [expandedId, setExpandedId] = useState(null);
 
@@ -52,15 +58,21 @@ export default function NoAiDocumentListsSection({
     setExpandedId(list.id);
   };
   const replace = next => onChange(lists.map(list => (list.id === next.id ? next : list)));
-  const remove = id => {
-    onChange(lists.filter(list => list.id !== id));
+  // `withTiles`: the tiles that show the list go too (otherwise they stay, and ask the model their question)
+  const remove = (list, withTiles) => {
+    onChange(lists.filter(item => item.id !== list.id));
+    if (withTiles) onShortcutsChange(withoutTilesPointingTo(list, shortcuts));
     setExpandedId(null);
+  };
+  const addTile = list => {
+    const tile = newTileForList(list, shortcuts);
+    if (tile) onShortcutsChange([...shortcuts, tile]);
   };
 
   return (
     <Section
       title="Documenti senza AI"
-      description="Elenchi di file che compaiono subito, senza passare dal modello e senza consumare token. Ogni elenco ha una o più parole («comunicazioni», «moduli mutuo») e, in alternativa o in più, una scorciatoia nella schermata iniziale: scrivere esattamente quella parola, o toccare il riquadro, mostra l’elenco con i pulsanti per scaricare i file. Una frase più lunga va al modello come una domanda qualsiasi. I documenti si scelgono con una regola (categorie, una parola nel nome, i più recenti o per nome, quanti) oppure a mano."
+      description="Elenchi di file che compaiono subito, senza passare dal modello e senza consumare token. Scrivere esattamente una parola dell’elenco, o toccare la sua scorciatoia, mostra i file con i pulsanti per scaricarli; una frase più lunga va al modello."
     >
       {lists.length === 0 && (
         <p className="rounded-xl bg-surface px-3 py-3 text-center text-fs-12 text-slate-soft">
@@ -80,7 +92,10 @@ export default function NoAiDocumentListsSection({
             expanded={expandedId === list.id}
             onToggle={() => setExpandedId(expandedId === list.id ? null : list.id)}
             onChange={replace}
-            onDelete={() => remove(list.id)}
+            tiles={tilesPointingTo(list, shortcuts)}
+            onAddTile={() => addTile(list)}
+            onOpenTile={onOpenShortcut}
+            onDelete={withTiles => remove(list, withTiles)}
           />
         ))}
       </div>
