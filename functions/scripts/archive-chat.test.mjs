@@ -38,7 +38,9 @@ const { SEARCH_ARCHIVE_TOOL_NAME, runSearchArchiveCall, searchArchiveTool } = aw
   src('features/chat/tools/searchArchive.js')
 );
 const { runShareFileCall } = await import(src('features/chat/tools/shareFile.js'));
-const { OFFER_FILES_TOOL, runOfferFilesCall } = await import(src('features/chat/tools/offerFiles.js'));
+const { OFFER_FILES_REPLACE_KEY, OFFER_FILES_TOOL, runOfferFilesCall } = await import(
+  src('features/chat/tools/offerFiles.js')
+);
 const { DEFAULT_LISTING_FILES, MAX_LISTING_FILES } = await import(src('features/documents/listingLimits.js'));
 const { runToolCalls } = await import(src('features/chat/tools/runToolCalls.js'));
 const { ARCHIVE_ONLY_REFUSAL } = await import(src('features/documents/archiveMode.js'));
@@ -132,11 +134,13 @@ test('the archive is one line with the count and how to search it, then the rule
   assert.ok(text.includes('è disponibile per il download'));
   assert.ok(text.includes('che moduli ci sono per il mutuo?'));
   assert.ok(text.includes('offer_files'));
-  // browsing a category is a listing, never a "did you mean?"
-  assert.ok(text.includes('offer_files e reason "listing"'));
-  assert.ok(text.includes('mai "no_exact_match" né "ambiguous"'));
-  // all the files in one call: a second one would only replace the first card
-  assert.ok(text.includes('offer_files una sola volta per risposta'));
+  // browsing a category is a listing, shown by search_archive itself with a title: never a "did you mean?", and
+  // not a second call to offer_files that a light model forgets
+  assert.ok(text.includes('passa a search_archive anche list_title'));
+  assert.ok(text.includes('tu non chiami offer_files'));
+  assert.ok(!text.includes('offer_files e reason "listing"'));
+  // a choice (several candidates) is still one card per reply: a second call would only replace the first
+  assert.ok(text.includes('offer_files al massimo una volta per risposta'));
 });
 
 test('without archive files the prompt has no archive block, but the rules for listing files are there', () => {
@@ -167,8 +171,10 @@ test('the rules for lists say how many files to show: 6 unless a number is asked
     assert.ok(rules.includes('"per le comunicazioni mostra le ultime 15"'));
     assert.ok(rules.includes('fino a 50'));
     assert.ok(rules.includes('Non superare mai 50'));
-    // one card, all the files, in the order search_archive gave them
-    assert.ok(rules.includes("nell'ordine in cui li ha dati search_archive"));
+    // one call, one card with all the files, in the order search_archive found them
+    assert.ok(rules.includes('con una sola chiamata'));
+    assert.ok(rules.includes("nell'ordine in cui li ha trovati"));
+    assert.ok(rules.includes('limit con quanti file mostrare, e list_title'));
   }
   // no 6 is left over elsewhere as a hard limit: the candidates of a choice are "di norma" 6, a bigger listing is allowed
   const text = prompt([POLICY, PRIVACY, DELEGA]);
@@ -341,10 +347,11 @@ test('the tool the model sees offers the list of categories as the values of `ca
   assert.equal(declaration.name, 'search_archive');
   assert.deepEqual(declaration.parameters.properties.category.enum, LIST);
   assert.deepEqual(declaration.parameters.required, ['query']);
-  // the hint that makes a category listing show download buttons
-  assert.ok(declaration.description.includes('offer_files'));
+  // the hint that makes a category listing show download buttons: one call, with a title
   assert.ok(declaration.description.includes('che moduli ci sono per il mutuo?'));
-  assert.ok(declaration.description.includes('reason "listing"'));
+  assert.ok(declaration.description.includes('list_title'));
+  assert.ok(declaration.description.includes('tu non chiami offer_files'));
+  assert.ok(!declaration.description.includes('reason "listing"'));
   // no list, no enum (an empty enum is not valid)
   assert.ok(!('enum' in searchArchiveTool([]).functionDeclarations[0].parameters.properties.category));
 });
@@ -499,12 +506,13 @@ test('the tool the model sees lists the three reasons and says when to use "list
   assert.ok(declaration.parameters.properties.question.description.includes('Moduli per il mutuo'));
 });
 
-test('search_archive tells the model to show what it found as a listing', async () => {
+test('search_archive without list_title tells the model to call it again with one, to show a listing', async () => {
   const { response } = await runSearchArchiveCall(
     { args: { query: '', category: 'Modulistica' } },
     { catalog: [PRIVACY, DELEGA], categories: LIST, round: 0, index: 0, ...activity() }
   );
-  assert.ok(response.note.includes('reason "listing"'));
+  assert.ok(response.note.includes('list_title'));
+  assert.ok(!response.note.includes('reason "listing"'));
 });
 
 // ── listings: how many, in which order, with which date ──────────────────────
@@ -634,4 +642,174 @@ test('the tool offer_files says 6 as the rule and 50 as the most, to ask for it'
   assert.ok(declaration.description.includes('fino a 50'));
   assert.ok(declaration.parameters.properties.ids.description.includes('Da 1 a 6 id'));
   assert.ok(declaration.parameters.properties.ids.description.includes('fino a 50'));
+});
+
+// ── listings shown by search_archive itself (list_title) ─────────────────────
+
+// the card of a listing: its activity starts as a `file_choice` and ends carrying the files
+const cards = events =>
+  events.filter(([kind, , payload]) => kind === 'start' && payload.kind === 'file_choice');
+const cardEnd = events => events.find(([kind, , payload]) => kind === 'end' && payload.files)?.[2];
+
+test('search_archive with list_title shows the listing card itself, in the order found, and says so to the model', async () => {
+  const catalog = communications(8);
+  const { response, events } = await search(
+    { query: '', category: 'Mutuo', sort: 'recent', limit: 3, list_title: 'Comunicazioni di Direzione' },
+    catalog
+  );
+  // the search row, then one card: a start and a done end, nothing else
+  assert.deepEqual(
+    events.map(([kind, id]) => [kind, id]),
+    [
+      ['start', 'archive-0-0'],
+      ['end', 'archive-0-0'],
+      ['start', 'files-0-0'],
+      ['end', 'files-0-0']
+    ]
+  );
+  const [start, end] = [events[2][2], events[3][2]];
+  assert.equal(start.kind, 'file_choice');
+  assert.equal(end.outcome, 'done');
+  assert.equal(end.reason, 'listing');
+  assert.equal(end.label, 'Comunicazioni di Direzione');
+  assert.equal(end.replaceKey, OFFER_FILES_REPLACE_KEY);
+  // the files as `offer_files` would show them, newest first, each with its day
+  assert.deepEqual(end.files, [
+    { documentId: 'com-7', documentName: 'Comunicazione 08.pdf', documentDate: '2026-11-08' },
+    { documentId: 'com-6', documentName: 'Comunicazione 07.pdf', documentDate: '2026-11-07' },
+    { documentId: 'com-5', documentName: 'Comunicazione 06.pdf', documentDate: '2026-11-06' }
+  ]);
+
+  // the model is told the list is on screen, not to call offer_files, and how many more there are
+  assert.equal(response.ok, true);
+  assert.equal(response.listed, true);
+  assert.equal(response.total, 8);
+  assert.equal(response.shown, 3);
+  assert.deepEqual(
+    response.files.map(f => f.id),
+    ['com-7', 'com-6', 'com-5']
+  );
+  assert.ok(response.files.every(f => !('description' in f)));
+  assert.ok(response.note.includes('already sees a list of 3 files'));
+  assert.ok(response.note.includes('do not call offer_files'));
+  assert.ok(response.note.includes('say there are 8 in all (5 more)'));
+});
+
+test('a listing card has the same shape and the same replaceKey as the one offer_files shows, so they never stack', async () => {
+  const catalog = communications(4);
+  const listed = await search({ query: '', category: 'Mutuo', list_title: 'Comunicazioni' }, catalog);
+  const offered = activity();
+  await runOfferFilesCall(
+    { args: { question: 'Comunicazioni', ids: ['com-0', 'com-1'], reason: 'listing' } },
+    { catalog, round: 1, index: 0, ...offered }
+  );
+  const card = cardEnd(listed.events);
+  const other = offered.events.at(-1)[2];
+  assert.deepEqual(Object.keys(card).sort(), Object.keys(other).sort());
+  assert.equal(card.replaceKey, other.replaceKey);
+  assert.equal(cards(listed.events).length, 1);
+  assert.equal(cards(offered.events).length, 1);
+  // all the files fit: nothing to say about more
+  assert.ok(!listed.response.note.includes('in all'));
+});
+
+test('search_archive with list_title shows as many files as asked, 6 when no number is given, 50 at most', async () => {
+  const catalog = communications(60);
+  const base = { query: '', category: 'Mutuo', sort: 'recent', list_title: 'Comunicazioni' };
+  const asked = await search({ ...base, limit: 20 }, catalog);
+  assert.equal(cardEnd(asked.events).files.length, 20);
+  assert.equal(asked.response.shown, 20);
+  assert.ok(asked.response.note.includes('say there are 60 in all (40 more)'));
+
+  // no number: the size of the usual card, not the ten of a plain search
+  const none = await search(base, catalog);
+  assert.equal(cardEnd(none.events).files.length, DEFAULT_LISTING_FILES);
+  assert.equal(none.response.shown, DEFAULT_LISTING_FILES);
+  assert.equal(cardEnd((await search({ ...base, limit: 'tante' }, catalog)).events).files.length, 6);
+
+  const capped = await search({ ...base, limit: 200 }, catalog);
+  assert.equal(cardEnd(capped.events).files.length, MAX_LISTING_FILES);
+  assert.equal(capped.response.shown, MAX_LISTING_FILES);
+  // the card holds exactly what the model was given, newest first
+  assert.equal(cardEnd(capped.events).files[0].documentId, 'com-59');
+});
+
+test('search_archive without list_title (or with a blank one) shows no card: it is a search', async () => {
+  const catalog = communications(5);
+  for (const args of [
+    { query: '', category: 'Mutuo', sort: 'recent' },
+    { query: '', category: 'Mutuo', sort: 'recent', list_title: '' },
+    { query: '', category: 'Mutuo', sort: 'recent', list_title: '   ' },
+    { query: '', category: 'Mutuo', sort: 'recent', list_title: 42 }
+  ]) {
+    const { response, events } = await search(args, catalog);
+    assert.equal(response.ok, true);
+    assert.equal(response.shown, 5);
+    assert.equal('listed' in response, false);
+    assert.equal(cards(events).length, 0);
+    assert.equal(
+      events.some(([, , payload]) => payload.files),
+      false
+    );
+  }
+  // a plain search keeps its ten, with no number given
+  assert.equal((await search({ query: 'comunicazione' }, communications(30))).response.shown, 10);
+});
+
+test('search_archive with list_title but nothing found, or a wrong category, shows no card', async () => {
+  const none = await search({ query: 'carburante', list_title: 'Carburante' });
+  assert.equal(none.response.total, 0);
+  assert.equal('listed' in none.response, false);
+  assert.ok(none.response.note.includes('do not invent an id'));
+  assert.equal(cards(none.events).length, 0);
+
+  const unknown = await search({ query: '', category: 'Assicurazioni', list_title: 'Assicurazioni' });
+  assert.ok(unknown.response.error.includes('unknown category'));
+  assert.equal(cards(unknown.events).length, 0);
+});
+
+test('the dispatcher passes list_title through, and the functionResponse says the list is on screen', async () => {
+  const a = activity();
+  const [reply] = await runToolCalls(
+    [
+      { id: 'c1', name: 'search_archive', args: { query: '', category: 'Modulistica', list_title: 'Moduli' } }
+    ],
+    { catalog: [PRIVACY, DELEGA], categories: LIST, round: 2, ...a }
+  );
+  assert.equal(reply.functionResponse.name, 'search_archive');
+  assert.equal(reply.functionResponse.response.listed, true);
+  const end = cardEnd(a.events);
+  assert.equal(end.label, 'Moduli');
+  assert.equal(end.reason, 'listing');
+  assert.deepEqual(end.files.map(f => f.documentId).sort(), ['delega-1', 'privacy-1']);
+  // the card's activity id is `files-<round>-<index>`, the one offer_files uses: unique within a turn
+  assert.ok(a.events.some(([, id]) => id === 'files-2-0'));
+});
+
+test('a listing of one file stays a listing, and a long title is cut like a question', async () => {
+  const one = await search({ query: 'privacy', list_title: 'Moduli privacy' });
+  const end = cardEnd(one.events);
+  assert.equal(end.reason, 'listing');
+  assert.deepEqual(
+    end.files.map(f => f.documentId),
+    ['privacy-1']
+  );
+  assert.ok(one.response.note.includes('already sees a list of 1 file on screen'));
+
+  const long = await search({ query: 'privacy', list_title: ` ${'T'.repeat(300)} ` });
+  assert.equal(cardEnd(long.events).label.length, 200);
+});
+
+test('the tool the model sees has an optional `list_title`, and says it is how a listing is shown', () => {
+  const [declaration] = searchArchiveTool(LIST).functionDeclarations;
+  const { list_title: listTitle } = declaration.parameters.properties;
+  assert.equal(listTitle.type, 'string');
+  assert.ok(listTitle.description.includes('Comunicazioni di Direzione'));
+  assert.ok(!declaration.parameters.required.includes('list_title'));
+  // one call, not two: the model is told not to follow it with offer_files, and that without a title nothing is shown
+  assert.ok(declaration.description.includes('UNA volta'));
+  assert.ok(declaration.description.includes('Senza list_title non viene mostrato niente'));
+  // offer_files points the other way, for the lists
+  const [offer] = OFFER_FILES_TOOL.functionDeclarations;
+  assert.ok(offer.description.includes('lo mostra search_archive con list_title'));
 });

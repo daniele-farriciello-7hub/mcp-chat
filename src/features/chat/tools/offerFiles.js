@@ -19,10 +19,12 @@
  * `no_exact_match`: with `ambiguous` (several files match) fewer than two is a contradiction, so the handler turns
  * it into `no_exact_match` instead of failing. A `listing` of one file stays a listing: a category can hold just one.
  *
- * The ids may be those of any document, archive-only ones included, found with `search_archive`: this is also how
- * the files of a category, or the most recent ones, are listed with a download button each. Each file of the card
- * carries its date (`documentDate`, 'YYYY-MM-DD', when it has one) so a listing "from the most recent" can be read
- * as such.
+ * The ids may be those of any document, archive-only ones included, found with `search_archive`. A listing (the
+ * files of a category, the most recent ones, with a download button each) does not need this tool in the usual case:
+ * `search_archive` called with a `list_title` shows the same card itself (`showListingCard`), in one call, because a
+ * light model searched and then answered in text without ever calling `offer_files`. `reason: 'listing'` stays here
+ * for a model that already holds the ids. Each file of the card carries its date (`documentDate`, 'YYYY-MM-DD', when
+ * it has one) so a listing "from the most recent" can be read as such.
  *
  * The model's turn ends here: it is told to stop and wait, and the operator's answer either needs
  * nothing more (a file picked) or arrives as a normal message ("Nessuno di questi").
@@ -50,6 +52,36 @@ const REASONS = ['ambiguous', 'no_exact_match', 'listing'];
 const DEFAULT_LISTING_LABEL = 'File disponibili';
 const DEFAULT_CHOICE_LABEL = 'Quale file intendi?';
 
+/** A file of a card, from a catalog entry or a `search_archive` result (both carry `id`, `name` and `date`). */
+const choiceFile = entry => {
+  const day = documentDay(entry.date);
+  return { documentId: entry.id, documentName: entry.name, ...(day ? { documentDate: day } : {}) };
+};
+
+/** The card's heading: what the model wrote (a question, or the title of a listing), else a plain default. */
+const cardLabel = (question, reason) =>
+  (typeof question === 'string' && question.trim().slice(0, MAX_QUESTION_CHARS)) ||
+  (reason === 'listing' ? DEFAULT_LISTING_LABEL : DEFAULT_CHOICE_LABEL);
+
+/**
+ * The card of a listing built by a tool that has the files itself, without the model passing their ids back:
+ * `search_archive` with a `list_title`. It is the card `offer_files` would show with reason "listing" — same
+ * activity kind, same fields and the same `replaceKey`, so it is stored, redrawn and clicked like it, and an
+ * `offer_files` call the model still makes in the same reply replaces it instead of stacking a second one.
+ * `entries` are in the order to show (at most MAX_FILES are).
+ */
+export function showListingCard(entries, { title, round, index, onActivityStart, onActivityEnd }) {
+  const activityId = `files-${round}-${index}`;
+  onActivityStart(activityId, { kind: 'file_choice', label: 'Preparo l’elenco' });
+  onActivityEnd(activityId, {
+    outcome: 'done',
+    label: cardLabel(title, 'listing'),
+    files: entries.slice(0, MAX_FILES).map(choiceFile),
+    reason: 'listing',
+    replaceKey: OFFER_FILES_REPLACE_KEY
+  });
+}
+
 export const OFFER_FILES_TOOL = {
   functionDeclarations: [
     {
@@ -61,8 +93,9 @@ export const OFFER_FILES_TOOL = {
         'scura di un logo, formati diversi), oppure quando nessun file corrisponde esattamente ma alcuni ci ' +
         'vanno vicino (un refuso, un nome parziale o diverso, una sigla indovinata): in quel caso anche un solo ' +
         'file va bene, come "forse intendevi questo?", invece di correggere la richiesta in silenzio. ' +
-        'Serve anche a mostrare l\'elenco dei file di una categoria o di un tipo ("che moduli ci sono per il ' +
-        'mutuo?"): in quel caso usa reason "listing". ' +
+        'L\'elenco dei file di una categoria o di un tipo ("che moduli ci sono per il mutuo?", "le ultime 20 ' +
+        'comunicazioni") di norma non passa di qui: lo mostra search_archive con list_title, in una sola chiamata. ' +
+        'Se invece hai già gli id di un elenco da mostrare, usa reason "listing". ' +
         'Non chiamare share_file più volte al posto suo. Chiama offer_files al massimo una volta per risposta, con ' +
         "tutti i file in un'unica chiamata: un secondo richiamo sostituisce l'elenco mostrato prima. Quando " +
         "l'operatore sceglie, l'app gli mostra il file con il pulsante per scaricarlo: tu non devi fare altro. " +
@@ -110,10 +143,7 @@ export async function runOfferFilesCall(call, { catalog, round, index, onActivit
   // ids that are not in the catalog (invented, or the file was deleted meanwhile) are dropped, not fatal
   const requested = Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === 'string'))] : [];
   const found = requested.map(id => catalog.find(entry => entry.id === id)).filter(Boolean);
-  const files = found.slice(0, MAX_FILES).map(entry => {
-    const day = documentDay(entry.date);
-    return { documentId: entry.id, documentName: entry.name, ...(day ? { documentDate: day } : {}) };
-  });
+  const files = found.slice(0, MAX_FILES).map(choiceFile);
 
   if (!files.length) {
     onActivityEnd(activityId, { outcome: 'failed', label: 'Nessuna opzione' });
@@ -128,9 +158,7 @@ export async function runOfferFilesCall(call, { catalog, round, index, onActivit
 
   onActivityEnd(activityId, {
     outcome: 'done',
-    label:
-      (typeof question === 'string' && question.trim().slice(0, MAX_QUESTION_CHARS)) ||
-      (finalReason === 'listing' ? DEFAULT_LISTING_LABEL : DEFAULT_CHOICE_LABEL),
+    label: cardLabel(question, finalReason),
     files,
     reason: finalReason,
     // only a card that was shown carries the key (the failed path above never does): a failed call leaves

@@ -254,6 +254,8 @@ export async function streamAgentReply({
     const maxRounds = Math.max(1, settings.maxToolRounds || DEFAULT_SETTINGS.maxToolRounds);
     let outOfRounds = false;
     let choiceShown = false;
+    // a list that search_archive showed itself (`list_title`): its card is on screen, but nothing waits for a pick
+    let listShown = false;
     let message = text;
     for (let round = 0; round < maxRounds; round++) {
       let response = await streamRound(message);
@@ -297,6 +299,7 @@ export async function streamAgentReply({
       choiceShown ||= message.some(
         part => CLARIFICATION_TOOL_NAMES.has(part.functionResponse.name) && part.functionResponse.response?.ok
       );
+      listShown ||= message.some(part => part.functionResponse.response?.listed === true);
 
       // last round: the documents just read would go in the bin, so spend one more call asking for
       // the answer with what is on the table instead of throwing the work away
@@ -312,9 +315,11 @@ export async function streamAgentReply({
       emit(
         choiceShown
           ? 'Scegli una delle opzioni qui sopra.'
-          : outOfRounds
-            ? 'Ho provato ad aprire documenti o interrogare il database ma non sono arrivato a una risposta. Prova a chiedermi una cosa per volta.'
-            : 'Non riesco a rispondere a questo. Prova a riformularlo.'
+          : listShown
+            ? 'Ecco l’elenco qui sopra.'
+            : outOfRounds
+              ? 'Ho provato ad aprire documenti o interrogare il database ma non sono arrivato a una risposta. Prova a chiedermi una cosa per volta.'
+              : 'Non riesco a rispondere a questo. Prova a riformularlo.'
       );
     }
   } catch (error) {
