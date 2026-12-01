@@ -224,13 +224,15 @@ export function AgentFace({ size = 27, working = false, monochrome = null, cycle
 /**
  * The mark on its tile. `filled`: the accent gradient tile (blue→violet by default) with a mark in the accent's
  * contrast colour, same as the floating button that opens the chat. Otherwise a panel-coloured tile with the coloured mark; `ring`
- * ('subtle' | 'strong') warms its border. At Christmas the tile wears a Santa hat (SantaHat), an overlay that sticks out of it.
+ * ('subtle' | 'strong') warms its border. `hat` (off by default): at Christmas the tile wears a Santa hat (SantaHat), an overlay that
+ * sticks out of it; only the chat conversation area (Welcome) asks for it.
  */
 export default function AgentMark({
   size = 27,
   working = false,
   ring = 'subtle',
   filled = false,
+  hat = false,
   className = ''
 }) {
   const tile = Math.round(size * 1.1);
@@ -249,7 +251,7 @@ export default function AgentMark({
         }}
       >
         <AgentFace size={size} working={working} monochrome="var(--accent-contrast)" />
-        <SantaHat size={tile} />
+        {hat && <SantaHat size={tile} />}
       </span>
     );
   }
@@ -265,7 +267,7 @@ export default function AgentMark({
       }}
     >
       <AgentFace size={size} working={working} />
-      <SantaHat size={tile} />
+      {hat && <SantaHat size={tile} />}
     </span>
   );
 }

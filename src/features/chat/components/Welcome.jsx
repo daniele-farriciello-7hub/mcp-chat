@@ -56,7 +56,7 @@ export default function Welcome({ uid, isAdmin = false, userName, onAsk }) {
       <div
         className={`relative z-10 flex items-start gap-2.5 px-4 pb-5 text-left ${christmas ? 'pt-5' : 'pt-3'}`}
       >
-        <AgentMark size={42} ring="strong" className="mt-0.5" />
+        <AgentMark size={42} ring="strong" hat className="mt-0.5" />
         <h2 className="text-[length:calc(1.4rem*var(--fs-scale,1))] font-bold leading-[1.25] tracking-tight text-ink">
           {greeting()}
           {userName ? `, ${userName}.` : '.'}{' '}
