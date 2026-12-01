@@ -7,9 +7,14 @@
 import { HOST_BASE_FONT_SIZE, gradientCss } from './validate';
 import { LEGACY_PRIMARY } from './palettes';
 
-/** Standalone: the operator's choice. Embedded: the last mode the host sent. Both are read before hydration (earlyScript.js). */
+/**
+ * Standalone: the operator's choice (embedded too, where the host sends no appearance or only its mode, hostControl.js). Embedded:
+ * the last mode the host sent, and who decided the look last time ('host' | 'mode' | 'none'), so a reload starts from the right
+ * look. All three are read before hydration (earlyScript.js).
+ */
 export const PREFS_STORAGE_KEY = 'mcp-chat:appearance';
 export const HOST_MODE_STORAGE_KEY = 'mcp-chat:host-mode';
+export const HOST_CONTROL_STORAGE_KEY = 'mcp-chat:host-control';
 
 const SCALE_RANGE = [0.8, 1.6];
 

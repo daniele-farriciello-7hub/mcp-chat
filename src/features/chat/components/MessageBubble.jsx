@@ -5,6 +5,7 @@
 import { renderMarkdownLite } from '../renderMarkdownLite';
 import { AgentFace } from './AgentMark';
 import ResultCard from './ResultCard';
+import SantaHat from './SantaHat';
 
 export default function MessageBubble({ message, streaming, onNavigate }) {
   if (message.role === 'user') {
@@ -20,7 +21,11 @@ export default function MessageBubble({ message, streaming, onNavigate }) {
   return (
     <div className="flex items-start gap-2" style={{ animation: 'var(--animate-fade-up)' }}>
       <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] bg-surface">
-        <AgentFace size={17} />
+        {/* the hat sits on the face itself: the tile around it is as good as invisible */}
+        <span className="relative flex">
+          <AgentFace size={17} />
+          <SantaHat size={20} sink={3} />
+        </span>
       </span>
 
       <div className="min-w-0 flex-1 pt-0.5">

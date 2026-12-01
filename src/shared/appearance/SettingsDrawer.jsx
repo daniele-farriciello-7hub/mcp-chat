@@ -1,9 +1,10 @@
 /**
- * The settings drawer of the standalone chat: a panel on the right with the same sections, labels and options as 7hub's
+ * The settings drawer of the standalone chat (and of the embedded one when its host does not decide the look): a panel on the right with the same sections, labels and options as 7hub's
  * (7hub-revolution: scripts/components/settings/drawer/settings-drawer.tsx) so the two products feel the same: Modalità,
  * Stile menu, Temi coordinati, Colore principale and Font, a reset for each card and "Ripristina tutto" in the header. 7hub's
  * "Colore menu" (plain colours) is left out: the sidebar takes the coordinated themes only. Every choice is applied live and
- * kept in localStorage (appearanceStore.js), with 7hub's own option ids (settingsConfig.js).
+ * kept in localStorage (appearanceStore.js), with 7hub's own option ids (settingsConfig.js). When the host decides the mode (an
+ * older 7hub that only sends light/dark) "Modalità" is left out and a line says so.
  *
  * Accessible as a modal dialog: the focus moves in when it opens and cannot leave it (Tab wraps), Escape and a click outside
  * close it, and the focus goes back to the gear that opened it. There is no dark veil, as in 7hub: the page stays visible so
@@ -34,12 +35,7 @@ import {
   PRIMARY_COLOR_LABELS,
   PRIMARY_COLOR_PRESETS
 } from './palettes';
-import {
-  DEFAULT_SETTINGS,
-  FONT_SIZE_SLIDER_RANGE,
-  SETTING_NAV_STYLES,
-  settingsAreDefault
-} from './settingsConfig';
+import { DEFAULT_SETTINGS, FONT_SIZE_SLIDER_RANGE, SETTING_NAV_STYLES } from './settingsConfig';
 import { gradientCss } from './validate';
 
 const MODE_ICONS = { light: drawerIcons.sun, dark: drawerIcons.moon, system: drawerIcons.system };
@@ -71,7 +67,7 @@ const PRIMARY_OPTIONS = PRIMARY_COLOR_KEYS.map(key => ({
  * gear's tooltip is not left stuck open under a pointer that has already moved away.
  */
 export default function SettingsDrawer({ open, onClose }) {
-  const { prefs } = useAppearanceState();
+  const { prefs, modeLocked, customized } = useAppearanceState();
   const panelRef = useRef(null);
   const titleId = useId();
   // the effect below must not restart (and pull the focus back to the panel) when the parent passes a new function
@@ -149,7 +145,7 @@ export default function SettingsDrawer({ open, onClose }) {
               {/* the dot: 7hub's Badge (8px, error.main), centred on the corner of the icon, when something differs from the defaults */}
               <span className="relative inline-flex">
                 <RotateCcw size={20} aria-hidden />
-                {!settingsAreDefault(prefs) && (
+                {customized && (
                   <span
                     aria-hidden
                     className="absolute right-0 top-0 h-2 w-2 -translate-y-1/2 translate-x-1/2 rounded-full bg-[#ff5630]"
@@ -171,32 +167,38 @@ export default function SettingsDrawer({ open, onClose }) {
         </div>
 
         <div className="flex flex-1 flex-col gap-12 overflow-y-auto overscroll-contain px-5 pb-10 pt-4">
-          <LargeBlock
-            title="Modalità"
-            tooltip="Tema chiaro o scuro per tutta l'app. Sistema segue quello del dispositivo."
-            canReset={prefs.mode !== DEFAULT_SETTINGS.mode}
-            onReset={() => setAppearancePrefs({ mode: DEFAULT_SETTINGS.mode })}
-          >
-            <RadioGroup label="Modalità" className="grid grid-cols-3 gap-3">
-              {PREFERENCE_MODES.map((mode, index) => {
-                const selected = prefs.mode === mode.id;
-                return (
-                  <OptionButton
-                    key={mode.id}
-                    role="radio"
-                    aria-checked={selected}
-                    selected={selected}
-                    tabbable={isTabStop(selected, true, index)}
-                    onClick={() => setAppearancePrefs({ mode: mode.id })}
-                    className="flex flex-col items-center justify-center gap-2 py-4"
-                  >
-                    {MODE_ICONS[mode.id]}
-                    {mode.name}
-                  </OptionButton>
-                );
-              })}
-            </RadioGroup>
-          </LargeBlock>
+          {modeLocked ? (
+            <p className="-mb-4 text-fs-13 text-slate-soft">
+              La modalità chiaro/scuro è quella di 7hub: qui puoi scegliere il resto.
+            </p>
+          ) : (
+            <LargeBlock
+              title="Modalità"
+              tooltip="Tema chiaro o scuro per tutta l'app. Sistema segue quello del dispositivo."
+              canReset={prefs.mode !== DEFAULT_SETTINGS.mode}
+              onReset={() => setAppearancePrefs({ mode: DEFAULT_SETTINGS.mode })}
+            >
+              <RadioGroup label="Modalità" className="grid grid-cols-3 gap-3">
+                {PREFERENCE_MODES.map((mode, index) => {
+                  const selected = prefs.mode === mode.id;
+                  return (
+                    <OptionButton
+                      key={mode.id}
+                      role="radio"
+                      aria-checked={selected}
+                      selected={selected}
+                      tabbable={isTabStop(selected, true, index)}
+                      onClick={() => setAppearancePrefs({ mode: mode.id })}
+                      className="flex flex-col items-center justify-center gap-2 py-4"
+                    >
+                      {MODE_ICONS[mode.id]}
+                      {mode.name}
+                    </OptionButton>
+                  );
+                })}
+              </RadioGroup>
+            </LargeBlock>
+          )}
 
           <LargeBlock
             title="Stile menu"

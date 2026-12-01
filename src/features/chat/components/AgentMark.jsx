@@ -7,6 +7,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import SantaHat from './SantaHat';
 
 const HIDDEN = { x: 50, y: 50, w: 0, h: 0, rx: 0 };
 
@@ -223,7 +224,7 @@ export function AgentFace({ size = 27, working = false, monochrome = null, cycle
 /**
  * The mark on its tile. `filled`: the accent gradient tile (blue→violet by default) with a mark in the accent's
  * contrast colour, same as the floating button that opens the chat. Otherwise a panel-coloured tile with the coloured mark; `ring`
- * ('subtle' | 'strong') warms its border.
+ * ('subtle' | 'strong') warms its border. At Christmas the tile wears a Santa hat (SantaHat), an overlay that sticks out of it.
  */
 export default function AgentMark({
   size = 27,
@@ -238,7 +239,7 @@ export default function AgentMark({
   if (filled) {
     return (
       <span
-        className={`inline-flex aspect-square shrink-0 items-center justify-center ${className}`}
+        className={`relative inline-flex aspect-square shrink-0 items-center justify-center ${className}`}
         style={{
           width: tile,
           height: tile,
@@ -248,13 +249,14 @@ export default function AgentMark({
         }}
       >
         <AgentFace size={size} working={working} monochrome="var(--accent-contrast)" />
+        <SantaHat size={tile} />
       </span>
     );
   }
 
   return (
     <span
-      className={`inline-flex aspect-square shrink-0 items-center justify-center bg-panel ${className}`}
+      className={`relative inline-flex aspect-square shrink-0 items-center justify-center bg-panel ${className}`}
       style={{
         width: tile,
         height: tile,
@@ -263,6 +265,7 @@ export default function AgentMark({
       }}
     >
       <AgentFace size={size} working={working} />
+      <SantaHat size={tile} />
     </span>
   );
 }

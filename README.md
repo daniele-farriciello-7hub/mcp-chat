@@ -243,9 +243,9 @@ The same sidebar, as a guest:
   what it shows; the docked layout is for a wider panel.
 - **No URL**: the place is state; the hash is never read or written. 7hub's `open_settings`, `reset` and `ask` commands go through
   the same navigation, so they ask before dropping unsaved configuration edits.
-- **Account**: name and email, and only **Esci** (the iframe has its own sign-in); no **Impostazioni**, because the look is 7hub's: the
-  sidebar takes its colours from the `appearance` it sends (the coordinated menu theme and the primary colour, light or dark) like the rest of
-  the chat. "Stile menu" does not exist there: always Classico.
+- **Account**: name and email, and **Esci** (the iframe has its own sign-in); **Impostazioni** only when 7hub does not decide the look (see
+  "Appearance" below): a 7hub that sends its `appearance` has the sidebar take its colours from it (the coordinated menu theme and the
+  primary colour, light or dark) like the rest of the chat, and the menu is just **Esci**; "Stile menu" does not apply there: always Classico.
 - **Host**: the chat sends `{ type: 'sidebar', docked, open, place: { label, chat } }` at start-up and on every change; 7hub uses it to
   stop offering in its "⋮" menu the entries that now live in the sidebar ("Impostazioni e scorciatoie", "Esci dall'assistente") — an
   older chat build never sends it, and then they stay — to show its hamburger (while `docked` is false; `aria-expanded` is `open`) and,
@@ -280,7 +280,20 @@ Every key is optional and validated (`src/shared/appearance/validate.js`): known
 string is ever taken from a message (the gradient is rebuilt from the validated stops). The values are written on
 `<html>` as a `data-theme` attribute and `--accent*` / `--fs-scale` variables (`apply.js`); `globals.css` turns them
 into the design tokens (`bg-panel`, `bg-surface`, `text-ink`, `brand-*`, `text-fs-*`), so components never use a fixed
-white or hex colour and need no `dark:` variants. Embedded, the drawer and its gear are hidden: the host's settings win.
+white or hex colour and need no `dark:` variants.
+
+Embedded, who decides the look depends on what the host sends (`src/shared/appearance/hostControl.js`):
+
+| The host sends                                              | The look                                                                                    | The drawer                                  |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| an `appearance` with at least one known, valid field (7hub) | the host's, entirely: mode, colours, menu theme, font size                                  | hidden                                      |
+| no usable `appearance`, but `theme: 'light'\|'dark'`        | the mode is the host's; colour, menu theme, font size and menu style are the operator's own | shown, without "Modalità" (a line says why) |
+| nothing about its look                                      | the operator's own, as on the standalone page                                               | shown                                       |
+
+Until the host's first message the drawer stays hidden (it would otherwise appear and go away), and the chat starts from what it
+remembered (`mcp-chat:host-mode`, `mcp-chat:host-control`). The operator's own choice uses the same `mcp-chat:appearance` as the
+standalone page. If the host later sends an appearance, it wins from then on (the entry goes away and its look applies, the
+operator's choice stays stored); a later message that says less than an earlier one is ignored.
 
 Outgoing messages also carry the legacy Italian `tipo` key, and legacy incoming context is normalised, until
 7hub-revolution with the English protocol is in production (blocks marked `LEGACY` in `hostBridge.js` and

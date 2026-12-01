@@ -13,8 +13,8 @@
  *  · the standalone page docks it from 768px up (the width of the window) and keeps its choices under the `standalone` keys;
  *  · /embed, the panel inside 7hub, docks it only from 1024px up (the width of the iframe: a wide panel, such as the host's
  *    expanded one; the usual 400px one only has the drawer) and keeps its choices apart (`embed` keys). The look is the host's
- *    (appearanceStore.js), so the sidebar's colours are the host's accent and menu theme. What the host is told about it (docked or
- *    drawer, open or not) is SidebarReporter's job, read from the same context.
+ *    (appearanceStore.js; the operator's own when the host sends none), so the sidebar's colours are the host's accent and menu
+ *    theme. What the host is told about it (docked or drawer, open or not) is SidebarReporter's job, read from the same context.
  *
  * `hostButton`: the host draws the hamburger (7hub's header, which asks for the drawer with a `toggle_sidebar` command). The page
  * headers leave theirs out (`hostButton` in the context) and the host drives the drawer through the `ref` (`toggleDrawer`); the

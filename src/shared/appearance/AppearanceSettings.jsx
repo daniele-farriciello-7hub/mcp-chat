@@ -1,8 +1,10 @@
 /**
  * The gear in the header of the standalone chat (and on its login screen) that opens the settings drawer: 7hub's own
  * settings button (7hub-revolution: layouts/components/settings-button.tsx), a round 40px button with the duotone gear, the
- * outer ring turning slowly, and a red dot while something differs from the defaults. Embedded in 7hub it renders nothing:
- * the host's own settings (mode, primary colour, menu theme, font size) win there.
+ * outer ring turning slowly, and a red dot while something differs from the defaults. Embedded in 7hub it renders nothing while
+ * the host decides the look (it sent its appearance: mode, primary colour, menu theme, font size) and until the host has spoken;
+ * with a host that sends none (or only its light/dark mode) the operator has settings of their own, as standalone
+ * (`editable` of the appearance state, hostControl.js).
  *
  * The sidebar (features/navigation) opens the same drawer from its account menu: it passes `open` / `onOpenChange` and
  * `hideButton` (no gear of its own) and puts the focus back where it wants when the drawer closes from the keyboard.
@@ -15,10 +17,9 @@ import Tooltip from '@/shared/ui/Tooltip';
 import { useAppearanceState } from './appearanceStore';
 import { drawerIcons } from './drawerIcons';
 import SettingsDrawer from './SettingsDrawer';
-import { settingsAreDefault } from './settingsConfig';
 
 export default function AppearanceSettings({ open: controlledOpen, onOpenChange, hideButton = false }) {
-  const { prefs, embedded } = useAppearanceState();
+  const { editable, customized } = useAppearanceState();
   const [ownOpen, setOwnOpen] = useState(false);
   const controlled = controlledOpen !== undefined;
   const open = controlled ? controlledOpen : ownOpen;
@@ -49,7 +50,7 @@ export default function AppearanceSettings({ open: controlledOpen, onOpenChange,
     }
   }, [open]);
 
-  if (embedded) return null;
+  if (!editable) return null;
 
   return (
     <>
@@ -68,7 +69,7 @@ export default function AppearanceSettings({ open: controlledOpen, onOpenChange,
             {/* 7hub's Badge: an 8px dot (error.main) centred on the top right corner of the 24px icon */}
             <span className="relative inline-flex">
               {drawerIcons.gear}
-              {!settingsAreDefault(prefs) && (
+              {customized && (
                 <span
                   aria-hidden
                   className="absolute right-0 top-0 h-2 w-2 -translate-y-1/2 translate-x-1/2 rounded-full bg-[#ff5630]"

@@ -6,7 +6,8 @@
  * The chat has the same sidebar as the standalone page (features/navigation), adapted to being a guest: a drawer behind a hamburger
  * (the host draws the header: its own hamburger when it declares the `sidebarButton` capability and sends `toggle_sidebar`, a slim
  * bar of this page otherwise), docked beside the conversation only when the iframe is 1024px wide or more, its place kept in the
- * state and never in the URL, and no appearance settings (the host decides the look). Signing out is the iframe's own (its
+ * state and never in the URL, and appearance settings only when the host does not decide the look (it sends no `appearance`: the
+ * appearance store tells, shared/appearance/hostControl.js). Signing out is the iframe's own (its
  * sign-in is its own), so "Esci" is in the sidebar's account menu. The host is told how the sidebar stands (docked, drawer open,
  * where the page is: `sidebar` message), which also tells it that this build has one.
  */
@@ -69,7 +70,8 @@ export default function EmbedPage() {
   useEffect(() => {
     const unsubscribe = listenToHost(
       (context, origin) => {
-        // the host's look (mode, colours, font size) goes to the appearance store; the rest is the chat's context
+        // the host's look (mode, colours, font size) goes to the appearance store, which also learns from it whether the host decides
+        // the look at all (an old host sends none: the operator then has their own settings); the rest is the chat's context
         const { appearance, ...rest } = context;
         receiveHostAppearance(appearance, context.theme);
         setHostContext(rest);

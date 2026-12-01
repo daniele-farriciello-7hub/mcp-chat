@@ -267,7 +267,6 @@ export default function ChatPanel({
           onNewChat={startNewChat}
           user={{ name: context?.user?.name?.trim(), email }}
           onSignOut={onSignOut}
-          embedded={embedded}
         />
       }
     >
