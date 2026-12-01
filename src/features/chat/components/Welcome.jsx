@@ -15,6 +15,7 @@ import { historyNotice } from '@/features/history/historyNotice';
 import PersonalShortcuts from '@/features/shortcuts/PersonalShortcuts';
 import { isOnlyFor, shortcutText, shortcutsFor } from '@/features/shortcuts/personalShortcuts';
 import { noAiTargets } from '@/features/shortcuts/noAiTargets';
+import { useChristmasSeason } from '@/shared/useChristmasSeason';
 
 const greeting = () => {
   const hour = new Date().getHours();
@@ -34,6 +35,7 @@ export default function Welcome({ uid, isAdmin = false, userName, onAsk }) {
   const [showAiNotice, setShowAiNotice] = useState(DEFAULT_SETTINGS.showAiNotice);
   // the history notice, or null when operators are not told (or nothing is kept)
   const [historyText, setHistoryText] = useState(null);
+  const christmas = useChristmasSeason();
 
   useEffect(() => {
     getSettings().then(settings => {
@@ -50,7 +52,10 @@ export default function Welcome({ uid, isAdmin = false, userName, onAsk }) {
 
   return (
     <div className="wash-ai relative flex min-h-full flex-col">
-      <div className="relative z-10 flex items-start gap-2.5 px-4 pb-5 pt-3 text-left">
+      {/* at Christmas more room above the mark: its Santa hat sticks out, and the scrolling pane around would cut it */}
+      <div
+        className={`relative z-10 flex items-start gap-2.5 px-4 pb-5 text-left ${christmas ? 'pt-5' : 'pt-3'}`}
+      >
         <AgentMark size={42} ring="strong" className="mt-0.5" />
         <h2 className="text-[length:calc(1.4rem*var(--fs-scale,1))] font-bold leading-[1.25] tracking-tight text-ink">
           {greeting()}

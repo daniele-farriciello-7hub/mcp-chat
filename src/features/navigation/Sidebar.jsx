@@ -6,8 +6,9 @@
  *              and the words in its tooltip), "Nuova chat" below
  *   · Assistente   Chat, and for an admin Storico; for everyone else "Le mie scorciatoie"
  *   · Configurazione (admin)   the tabs of the configuration panel: Modello IA, Scorciatoie, Documenti, Database, 7Hub
- *   · bottom   the operator (avatar, name, email) with "Impostazioni" (the appearance drawer) and "Esci"; inside 7hub (`embedded`)
- *              only "Esci": the host decides the look, so there is no appearance drawer
+ *   · bottom   the operator (avatar, name, email) with "Impostazioni" (the appearance drawer) and "Esci"; inside 7hub only "Esci"
+ *              while the host decides the look (or has not said yet), and "Impostazioni" too when it does not: a host that sends
+ *              no appearance leaves the look to the operator (`editable` of the appearance state, shared/appearance/hostControl.js)
  *
  * A tab that has subsections (settingsSections.js: Modello IA, Documenti, Storico…) is a group (NavGroup.jsx): its subsections
  * open under it, or in a flyout from its icon in the rail. Its group opens by itself when the page goes inside it.
@@ -40,6 +41,7 @@ import AgentMark from '@/features/chat/components/AgentMark';
 import { STATUS_LABELS } from '@/features/chat/statusLabels';
 import { SETTINGS_TABS } from '@/features/settings/settingsSections';
 import AppearanceSettings from '@/shared/appearance/AppearanceSettings';
+import { useAppearanceState } from '@/shared/appearance/appearanceStore';
 import AccountMenu from './AccountMenu';
 import NavGroup from './NavGroup';
 import NavItem from './NavItem';
@@ -75,11 +77,13 @@ export default function Sidebar({
   busy,
   onNewChat,
   user,
-  onSignOut,
-  embedded = false
+  onSignOut
 }) {
   const sidebar = useSidebar();
+  const { editable } = useAppearanceState();
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  // the host took the look over while the drawer was open: it is gone, and must not come back open if it ever returns
+  if (!editable && appearanceOpen) setAppearanceOpen(false);
   const accountRef = useRef(null);
   const restoreFocus = useRef(false);
 
@@ -202,17 +206,17 @@ export default function Sidebar({
         buttonRef={accountRef}
         onSignOut={onSignOut}
         onOpenSettings={
-          embedded
-            ? undefined
-            : () => {
+          editable
+            ? () => {
                 sidebar?.closeMobile();
                 setAppearanceOpen(true);
               }
+            : undefined
         }
       />
 
       {/* the drawer of the account menu's "Impostazioni": no gear of its own here */}
-      {!embedded && (
+      {editable && (
         <AppearanceSettings
           hideButton
           open={appearanceOpen}

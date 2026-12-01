@@ -75,7 +75,7 @@ export default function ChatHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        {/* standalone only: embedded, 7hub's own appearance settings apply. The gear is the appearance drawer of 7hub, so the
+        {/* only without the sidebar (it has this entry in its account menu). The gear is the appearance drawer of 7hub, so the
             chat's own configuration (this panel's models and shortcuts) uses another icon: two gears side by side would confuse */}
         {!hasSidebar && <AppearanceSettings />}
         {onOpenSettings && (

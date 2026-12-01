@@ -2,8 +2,8 @@
  * The signed-in operator at the bottom of the sidebar: avatar, name and email, and a menu with "Impostazioni" (the appearance
  * drawer, which the sidebar owns) and "Esci". In the rail only the avatar is seen. The menu is a plain disclosure of
  * `menuitem`s: Escape closes it and gives the focus back to the button, the arrows move between the items, a click or a Tab
- * outside closes it. Without `onOpenSettings` (inside 7hub, where the host decides the look) there is no "Impostazioni", nor
- * the dot that says the look is not the default: the menu is just "Esci".
+ * outside closes it. Without `onOpenSettings` (inside 7hub, while the host decides the look or has not said yet) there is no
+ * "Impostazioni", nor the dot that says the look is not the default: the menu is just "Esci".
  */
 'use client';
 
@@ -11,7 +11,6 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronsUpDown, LogOut } from 'lucide-react';
 import { useAppearanceState } from '@/shared/appearance/appearanceStore';
 import { drawerIcons } from '@/shared/appearance/drawerIcons';
-import { settingsAreDefault } from '@/shared/appearance/settingsConfig';
 import RailTip from './RailTip';
 import { useSidebar } from './SidebarContext';
 
@@ -26,9 +25,9 @@ function initialsOf(name, email) {
 
 export default function AccountMenu({ name, email, onOpenSettings, onSignOut, buttonRef }) {
   const sidebar = useSidebar();
-  const { prefs } = useAppearanceState();
+  const { customized } = useAppearanceState();
   // the look is the operator's own only where the sidebar offers to change it
-  const customLook = Boolean(onOpenSettings) && !settingsAreDefault(prefs);
+  const customLook = Boolean(onOpenSettings) && customized;
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);
   const menuRef = useRef(null);

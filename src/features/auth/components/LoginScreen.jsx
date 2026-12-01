@@ -59,7 +59,7 @@ export default function LoginScreen({ onSignIn, onSignInWithGoogle, onResetPassw
 
   return (
     <div className="relative flex min-h-dvh flex-col items-center justify-center bg-surface px-5 py-10">
-      {/* standalone only: it renders nothing inside 7hub */}
+      {/* it renders nothing inside 7hub while the host decides the look (or has not said yet) */}
       <div className="absolute right-3 top-3 flex">
         <AppearanceSettings />
       </div>
