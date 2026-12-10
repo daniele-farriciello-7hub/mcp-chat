@@ -1,5 +1,5 @@
 /**
- * The header of the chat inside 7hub, in the one case it has no header of its own: the host draws it (`hostChrome`, the 7AI
+ * The header of the chat inside 7hub, in the one case it has no header of its own: the host draws it (`hostChrome`, the Vale
  * panel), but the drawer still needs its hamburger. This is a slim bar with just that and the name of the place, shown only while
  * the sidebar is a drawer; docked (a wide panel) the sidebar is there and there is nothing to open, so it renders nothing.
  * It is the fallback for a host that has no hamburger of its own: one that declares the `sidebarButton` capability puts it in its

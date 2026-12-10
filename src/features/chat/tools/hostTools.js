@@ -266,7 +266,12 @@ const HOST_TOOL_INFO = {
 /** The 7Hub tools for the admin's 7Hub tab: the model's name and description, plus what they do in practice. */
 export const HOST_TOOL_CATALOG = Object.values(DECLARATIONS)
   .flat()
-  .map(({ name, description }) => ({ name, description, hostFunction: TO_HOST[name], ...HOST_TOOL_INFO[name] }));
+  .map(({ name, description }) => ({
+    name,
+    description,
+    hostFunction: TO_HOST[name],
+    ...HOST_TOOL_INFO[name]
+  }));
 
 /**
  * Declarations for the tools this host actually offers, as the admin set them (Impostazioni → 7Hub): a tool
@@ -278,7 +283,9 @@ export function hostToolDeclarations(context, config = {}) {
   return offered
     .flatMap(name => DECLARATIONS[name] || [])
     .filter(d => config?.[d.name]?.enabled !== false)
-    .map(d => (config?.[d.name]?.description?.trim() ? { ...d, description: config[d.name].description.trim() } : d));
+    .map(d =>
+      config?.[d.name]?.description?.trim() ? { ...d, description: config[d.name].description.trim() } : d
+    );
 }
 
 /** Tools the admin switched off, so the rules can say not to look for them. */
