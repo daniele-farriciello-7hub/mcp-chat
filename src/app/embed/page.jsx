@@ -125,7 +125,7 @@ export default function EmbedPage() {
         onClose={embedded ? () => postToHost({ type: 'close' }, hostOrigin) : undefined}
         onSignOut={session.signOut}
         ref={panelRef}
-        // the host draws the header (7Hub's 7AI panel): commands and busy state go through the bridge
+        // the host draws the header (7Hub's Vale panel): commands and busy state go through the bridge
         hideHeader={!!hostContext?.hostChrome}
         sidebar
         embedded

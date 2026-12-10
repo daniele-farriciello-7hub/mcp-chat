@@ -195,7 +195,7 @@ export default function ChatPanel({
       }
     });
 
-  // The host draws the header of the chat (7AI panel): while the sidebar is a drawer its hamburger is the host's own when it has
+  // The host draws the header of the chat (Vale panel): while the sidebar is a drawer its hamburger is the host's own when it has
   // one, and otherwise a slim bar of this page (EmbedMenuBar, which renders nothing when the host has it)
   const header = hideHeader ? (
     sidebar && <EmbedMenuBar />
