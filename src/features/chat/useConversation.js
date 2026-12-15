@@ -13,6 +13,7 @@ import { romeDay } from '@/features/history/romeDay';
 import { streamAgentReply } from './agent';
 import { commandFor } from './commands/matchCommand';
 import { streamCommandReply } from './commands/streamCommandReply';
+import { markInterrupted } from './interruptedQuestions';
 import { documentListFor } from './documentLists/matchDocumentList';
 import { streamDocumentListReply } from './documentLists/streamDocumentListReply';
 
@@ -27,25 +28,6 @@ const newMessageId = () =>
 const RESTORE_TIMEOUT_MS = 3000;
 
 const warn = what => error => console.warn(`[history] ${what} failed:`, error?.message || error);
-
-/**
- * A restored conversation whose last question never got a reply (closed tab, crash): the question
- * stays visible with a note, but is kept out of what the model sees — a history ending on two
- * questions in a row is not something the model should have to make sense of.
- */
-function markInterrupted(messages) {
-  const last = messages.at(-1);
-  if (last?.role !== 'user') return messages;
-  return [
-    ...messages.slice(0, -1),
-    { ...last, unanswered: true },
-    {
-      id: newMessageId(),
-      role: 'notice',
-      text: 'Risposta interrotta: questa domanda è rimasta senza risposta.'
-    }
-  ];
-}
 
 /**
  * Conversation state. `status` is always visible in the UI: 'restoring' (reading back today's
@@ -88,7 +70,7 @@ export function useConversation({ uid, context, isAdmin = false }) {
       const active = await restoreConversation().catch(warn('restore'));
       if (cancelled || sentRef.current || !active) return;
       conversationRef.current = { id: active.id, day: active.day };
-      setMessages(markInterrupted(active.messages));
+      setMessages(markInterrupted(active.messages, newMessageId));
     })().finally(() => {
       clearTimeout(timeout);
       if (!cancelled) setStatus(s => (s === 'restoring' ? 'idle' : s));

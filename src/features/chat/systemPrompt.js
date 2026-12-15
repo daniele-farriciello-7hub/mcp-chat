@@ -298,11 +298,32 @@ export function buildSystemInstruction({
  * and keeping only the last N messages lands on a reply every other time — so the chat broke once a
  * conversation grew past the limit. Leading replies are dropped: losing one for context beats the
  * whole request failing.
+ *
+ * It also refuses two turns of the same role in a row ("Content with role 'user' can't follow
+ * 'user'"), whatever the `unanswered` flag says: a question whose turn never ended (page closed
+ * mid-answer) stays in the stored conversation with no reply, and every later question then failed
+ * at once. The result is always user / model / user / model…, starting on a question and ending on a
+ * reply, since the new question is sent as the next user turn:
+ * - several questions in a row: only the last one, the one that got the reply, is kept;
+ * - several replies in a row: joined into one;
+ * - a question still without a reply at the end: dropped.
  */
 export function toModelHistory(messages = []) {
-  const history = messages
-    .filter(m => (m.role === 'user' || m.role === 'assistant') && m.text?.trim() && !m.unanswered)
-    .map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.text }] }));
-  const firstUser = history.findIndex(entry => entry.role === 'user');
-  return firstUser === -1 ? [] : history.slice(firstUser);
+  const history = [];
+  for (const m of messages) {
+    if ((m.role !== 'user' && m.role !== 'assistant') || !m.text?.trim() || m.unanswered) continue;
+    const entry = { role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.text }] };
+    const previous = history.at(-1);
+    if (!previous) {
+      if (entry.role === 'user') history.push(entry);
+    } else if (previous.role !== entry.role) {
+      history.push(entry);
+    } else if (entry.role === 'user') {
+      history[history.length - 1] = entry;
+    } else {
+      previous.parts = [{ text: `${previous.parts[0].text}\n\n${entry.parts[0].text}` }];
+    }
+  }
+  if (history.at(-1)?.role === 'user') history.pop();
+  return history;
 }
